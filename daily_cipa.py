@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from telegram_delivery import send_text_to_chat, send_photo_to_chat
 import base64
 import json
 import random
@@ -382,7 +383,8 @@ async def send_daily_cipa(
         "#dailycipa"
     )
 
-    await context.bot.send_photo(
+    await send_photo_to_chat(
+        context.bot,
         chat_id=chat_id,
         photo=image_file,
         caption=caption,
@@ -466,7 +468,8 @@ async def dailycipa(
             message.chat_id,
         )
 
-        await context.bot.send_message(
+        await send_text_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             text=(
                 "🐔 Не вдалося перевірити "
@@ -476,7 +479,8 @@ async def dailycipa(
         return
 
     if not admin:
-        await context.bot.send_message(
+        await send_text_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             text=(
                 "🐔 Команда /dailycipa доступна "
@@ -492,7 +496,8 @@ async def dailycipa(
         )
 
         if not sent:
-            await context.bot.send_message(
+            await send_text_to_chat(
+                context.bot,
                 chat_id=message.chat_id,
                 text=(
                     "🐔 За останні 24 години "
@@ -508,7 +513,8 @@ async def dailycipa(
             message.chat_id,
         )
 
-        await context.bot.send_message(
+        await send_text_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             text=(
                 "🐔 Не вдалося згенерувати "
@@ -541,7 +547,8 @@ async def dailycipawhy(
             message.chat_id,
         )
 
-        await context.bot.send_message(
+        await send_text_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             text=(
                 "🐔 Не вдалося перевірити "
@@ -551,7 +558,8 @@ async def dailycipawhy(
         return
 
     if not admin:
-        await context.bot.send_message(
+        await send_text_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             text=(
                 "🐔 Команда /dailycipawhy "
