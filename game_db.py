@@ -275,6 +275,22 @@ def get_active_games(chat_id):
         ).fetchall()
 
 
+def get_unfinished_games(chat_id):
+    refresh_game_statuses(chat_id)
+    with get_db() as db:
+        return db.execute(
+            """
+            SELECT *
+            FROM games
+            WHERE chat_id = ?
+              AND status IN ('active', 'pending')
+            ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,
+                     id ASC
+            """,
+            (chat_id,),
+        ).fetchall()
+
+
 def mark_game_completed(chat_id, game_id):
     with get_db() as db:
         cursor = db.execute(
@@ -290,7 +306,7 @@ def mark_game_completed(chat_id, game_id):
         return cursor.rowcount > 0
 
 
-def update_game_rules(chat_id, game_id, rules):
+def update_game_rules(chat_id, game_id, rules, previous_rules):
     with get_db() as db:
         cursor = db.execute(
             """
@@ -298,9 +314,10 @@ def update_game_rules(chat_id, game_id, rules):
             SET rules = ?
             WHERE chat_id = ?
               AND id = ?
-              AND status != 'completed'
+              AND status IN ('active', 'pending')
+              AND rules = ?
             """,
-            (rules, chat_id, game_id),
+            (rules, chat_id, game_id, previous_rules),
         )
         db.commit()
         return cursor.rowcount > 0
