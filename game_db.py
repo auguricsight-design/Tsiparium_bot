@@ -285,7 +285,7 @@ def get_unfinished_games(chat_id):
             WHERE chat_id = ?
               AND status IN ('active', 'pending')
             ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,
-                     id ASC
+                     start_at ASC, id ASC
             """,
             (chat_id,),
         ).fetchall()
