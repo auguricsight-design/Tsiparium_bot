@@ -1,4 +1,6 @@
 import logging
+import secrets
+import sqlite3
 from telegram.error import BadRequest, Forbidden, TelegramError
 from datetime import datetime
 
@@ -8,6 +10,12 @@ from telegram.constants import ChatType
 from config import MAX_ACTIVE_GAMES, KYIV_TZ
 from content_db import get_static_content
 from commands import is_chat_admin, send_cipainfo_menu, send_long_message
+from private_state import (
+    SOURCE_CHAT, GAME_FORM, GAME_PENDING, RULES_EDIT, INFO_SECTION,
+    FLOW_BUSY_TEXT, get_state, set_state, pop_state, start_game_form,
+    stage_game_form, has_other_flow,
+)
+from telegram_delivery import send_text_to_chat
 from game_db import (
     refresh_game_statuses,
     add_game_with_limit,
@@ -17,6 +25,7 @@ from game_db import (
     get_active_games_count,
     get_active_games,
     get_known_chat_ids,
+    get_unfinished_games,
     update_game_rules,
 )
 
@@ -54,21 +63,20 @@ CIPAGAMES_ADMIN_MENU_PREFIX = "cipagames:admin_menu:"
 GAME_FORM_CONFIRM_CALLBACK = "gameform:confirm"
 GAME_FORM_CANCEL_CALLBACK = "gameform:cancel"
 GAME_FORM_BACK_PREFIX = "gameform:back:"
+RULES_EDIT_PREFIX = "cipagames:rules_edit:"
 
 
 def _game_form_back_markup(field_index):
-    if field_index <= 0:
-        return None
-
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton(
+    buttons = []
+    if field_index > 0:
+        buttons.append(InlineKeyboardButton(
             "⬅️ Назад",
-            callback_data=(
-                f"{GAME_FORM_BACK_PREFIX}"
-                f"{field_index}"
-            ),
-        )
-    ]])
+            callback_data=f"{GAME_FORM_BACK_PREFIX}{field_index}",
+        ))
+    buttons.append(InlineKeyboardButton(
+        "❌ Відмінити", callback_data=GAME_FORM_CANCEL_CALLBACK
+    ))
+    return InlineKeyboardMarkup([buttons])
 
 
 def _cipagames_markup(
@@ -79,7 +87,8 @@ def _cipagames_markup(
     rows = []
 
     for game in games_list:
-        label = f"🎮 {game['name']}"
+        prefix = "🕒 Запланована: " if game["status"] == "pending" else "🎮 "
+        label = f"{prefix}{game['name']}"
         if len(label) > 52:
             label = label[:49] + "..."
 
@@ -103,7 +112,7 @@ def _cipagames_markup(
         )
     ])
 
-    if len(games_list) < MAX_ACTIVE_GAMES:
+    if sum(game['status'] == 'active' for game in games_list) < MAX_ACTIVE_GAMES:
         rows.append([
             InlineKeyboardButton(
                 "➕ Додати гру",
@@ -118,9 +127,10 @@ def _cipagames_markup(
 
 
 def _cipagames_menu_text(games_list):
-    active_count = len(games_list)
+    active_count = sum(game["status"] == "active" for game in games_list)
+    pending_count = sum(game["status"] == "pending" for game in games_list)
 
-    if games_list:
+    if active_count:
         text = (
             "🎮 Активні ігри Ціпаріума\n\n"
             f"Зараз активних ігор: "
@@ -132,6 +142,9 @@ def _cipagames_menu_text(games_list):
             "🎮 Активні ігри Ціпаріума\n\n"
             "Зараз активних ігор немає."
         )
+
+    if pending_count:
+        text += f"\n\nЗапланованих ігор: {pending_count}. Обери гру, щоб переглянути деталі."
 
     if active_count >= MAX_ACTIVE_GAMES:
         text += (
@@ -203,7 +216,7 @@ async def send_cipagames_menu(
     target_chat_id,
     source_chat_id,
 ):
-    games_list = get_active_games(source_chat_id)
+    games_list = get_unfinished_games(source_chat_id)
     bot_info = await bot.get_me()
 
     await bot.send_message(
@@ -226,9 +239,7 @@ async def cipagames(update, context):
         return
 
     if chat.type == ChatType.PRIVATE:
-        source_chat_id = context.user_data.get(
-            "cipagames_source_chat_id"
-        )
+        source_chat_id = get_state(context, SOURCE_CHAT)
 
         if not source_chat_id:
             accessible_chats = []
@@ -248,9 +259,7 @@ async def cipagames(update, context):
 
             if len(accessible_chats) == 1:
                 source_chat_id = accessible_chats[0]
-                context.user_data[
-                    "cipagames_source_chat_id"
-                ] = source_chat_id
+                set_state(context, SOURCE_CHAT, source_chat_id)
             elif len(accessible_chats) > 1:
                 rows = []
 
@@ -297,9 +306,7 @@ async def cipagames(update, context):
         )
         return
 
-    context.user_data[
-        "cipagames_source_chat_id"
-    ] = chat.id
+    set_state(context, SOURCE_CHAT, chat.id)
 
     await message.reply_text(
         "🎮 Що показати?",
@@ -332,8 +339,12 @@ async def cipagames_callback(update, context):
     if not query:
         return
 
-    await query.answer()
     data = query.data or ""
+    if data.startswith(RULES_EDIT_PREFIX):
+        await _game_rules_edit_callback(update, context)
+        return
+
+    await query.answer()
 
     if data.startswith(CIPAGAMES_ADMIN_LIST_PREFIX):
         try:
@@ -366,22 +377,15 @@ async def cipagames_callback(update, context):
         except ValueError:
             return
 
-        context.user_data[
-            "cipagames_source_chat_id"
-        ] = source_chat_id
+        set_state(context, SOURCE_CHAT, source_chat_id)
 
         bot_info = await context.bot.get_me()
+        games_list = get_unfinished_games(source_chat_id)
 
         await query.edit_message_text(
-            text=_cipagames_menu_text(
-                get_active_games(
-                    source_chat_id
-                )
-            ),
+            text=_cipagames_menu_text(games_list),
             reply_markup=_cipagames_markup(
-                get_active_games(
-                    source_chat_id
-                ),
+                games_list,
                 source_chat_id,
                 bot_info.username,
             ),
@@ -398,11 +402,9 @@ async def cipagames_callback(update, context):
         except ValueError:
             return
 
-        context.user_data[
-            "cipagames_source_chat_id"
-        ] = source_chat_id
+        set_state(context, SOURCE_CHAT, source_chat_id)
 
-        games_list = get_active_games(source_chat_id)
+        games_list = get_unfinished_games(source_chat_id)
         bot_info = await context.bot.get_me()
 
         await query.edit_message_text(
@@ -552,9 +554,9 @@ async def cipagames_callback(update, context):
             ),
         )
 
-        if not game or game["status"] != "active":
+        if not game or game["status"] not in ("active", "pending"):
             await query.edit_message_text(
-                "🐔 Ця гра вже не активна.",
+                "🐔 Ця гра вже завершена або не знайдена.",
                 reply_markup=InlineKeyboardMarkup([[
                     back_button
                 ]]),
@@ -584,29 +586,21 @@ async def cipagames_callback(update, context):
                     )
                 ],
             )
-            buttons.insert(
-                1,
-                [
-                    InlineKeyboardButton(
-                        "🏁 Завершити гру",
-                        callback_data=(
-                            f"{CIPAGAMES_FINISH_PREFIX}"
-                            f"{source_chat_id}:{game_id}"
-                        ),
-                    )
-                ],
-            )
+            if game["status"] == "active":
+                buttons.insert(
+                    1,
+                    [
+                        InlineKeyboardButton(
+                            "🏁 Завершити гру",
+                            callback_data=(
+                                f"{CIPAGAMES_FINISH_PREFIX}"
+                                f"{source_chat_id}:{game_id}"
+                            ),
+                        )
+                    ],
+                )
 
-        details = (
-            f"🎮 {game['name']}\n\n"
-            f"ID: {game['id']}\n"
-            f"Автор: {game['author']}\n"
-            f"Старт: {game['start_at']}\n"
-            f"Фініш: {game['finish_at']}\n"
-            f"Призи: {game['prizes']}\n"
-            f"Хештег: {game['hashtag']}\n\n"
-            f"📜 Правила гри:\n{game['rules']}"
-        )
+        details = _game_details_text(game, game["rules"])
 
         await query.edit_message_text(
             text=details,
@@ -614,6 +608,138 @@ async def cipagames_callback(update, context):
                 buttons
             ),
         )
+
+
+def _game_details_text(game, rules):
+    status_line = "Статус: запланована\n" if game["status"] == "pending" else ""
+    return (
+        f"🎮 {game['name']}\n\n"
+        f"ID: {game['id']}\n"
+        f"{status_line}"
+        f"Автор: {game['author']}\n"
+        f"Старт: {game['start_at']}\n"
+        f"Фініш: {game['finish_at']}\n"
+        f"Призи: {game['prizes']}\n"
+        f"Хештег: {game['hashtag']}\n\n"
+        f"📜 Правила гри:\n{rules}"
+    )
+
+
+def _rules_announcement(game, rules):
+    return (
+        f"Увага, ціпи! В грі {game['name']} зміна правил!\n\n"
+        f"{rules}"
+    )
+
+
+def _rules_preview(game, rules):
+    return f"✏️ Перевір нові правила гри «{game['name']}»:\n\n{rules}"
+
+
+def _rules_edit_markup(token, confirm=False):
+    buttons = []
+    if confirm:
+        buttons.append(InlineKeyboardButton(
+            "✅ Підтвердити",
+            callback_data=f"{RULES_EDIT_PREFIX}confirm:{token}",
+        ))
+    buttons.append(InlineKeyboardButton(
+        "❌ Відмінити",
+        callback_data=f"{RULES_EDIT_PREFIX}cancel:{token}",
+    ))
+    return InlineKeyboardMarkup([buttons])
+
+
+async def _game_rules_edit_callback(update, context):
+    query = update.callback_query
+    if not query.message or query.message.chat.type != ChatType.PRIVATE:
+        await query.answer("Редагування доступне в приваті.", show_alert=True)
+        return
+
+    state = get_state(context, RULES_EDIT)
+    try:
+        action, token = query.data.removeprefix(RULES_EDIT_PREFIX).split(":", 1)
+    except ValueError:
+        await query.answer()
+        return
+
+    if not state or state["token"] != token:
+        await query.answer("Ця форма вже неактивна.", show_alert=True)
+        return
+
+    if action == "cancel":
+        pop_state(context, RULES_EDIT)
+        await query.answer()
+        await query.edit_message_text("❌ Редагування правил відмінено.")
+        return
+
+    if action != "confirm" or "new_rules" not in state:
+        await query.answer()
+        return
+
+    await query.answer()
+    chat_id = state["chat_id"]
+    game_id = state["game_id"]
+    rules = state["new_rules"]
+    game = get_game_by_id(chat_id, game_id)
+
+    if not game or game["status"] not in ("active", "pending"):
+        pop_state(context, RULES_EDIT)
+        await query.edit_message_text("🐔 Ця гра вже завершена або не знайдена.")
+        return
+
+    try:
+        allowed = await _can_manage_game(
+            game, update.effective_user, chat_id, context
+        )
+    except TelegramError:
+        allowed = False
+
+    if not allowed:
+        pop_state(context, RULES_EDIT)
+        await query.edit_message_text(
+            "🐔 Редагувати правила може лише автор гри або адмін."
+        )
+        return
+
+    if rules == game["rules"]:
+        pop_state(context, RULES_EDIT)
+        await query.edit_message_text("🐔 Правила не змінилися.")
+        return
+
+    try:
+        updated = update_game_rules(
+            chat_id, game_id, rules, state["previous_rules"]
+        )
+    except sqlite3.Error:
+        logger.exception("GAME RULES UPDATE ERROR | chat_id=%s | game_id=%s", chat_id, game_id)
+        await send_text_to_chat(
+            context.bot, query.message.chat_id,
+            "🐔 Не вдалося зберегти правила. Спробуй підтвердити ще раз."
+        )
+        return
+
+    pop_state(context, RULES_EDIT)
+    if not updated:
+        await query.edit_message_text(
+            "🐔 Гру завершено або правила вже змінилися. Відкрий редагування ще раз."
+        )
+        return
+
+    try:
+        await send_text_to_chat(
+            context.bot, chat_id, _rules_announcement(game, rules), max_length=4096
+        )
+    except TelegramError:
+        logger.exception("GAME RULES ANNOUNCEMENT ERROR | chat_id=%s | game_id=%s", chat_id, game_id)
+        await query.edit_message_text(
+            "✅ Правила збережено, але не вдалося опублікувати їх у групі."
+        )
+        return
+
+    await query.edit_message_text(
+        f"✅ Правила гри «{game['name']}» оновлено й опубліковано в чаті."
+    )
 
 
 async def game_private_start(update, context):
@@ -661,9 +787,7 @@ async def game_private_start(update, context):
             )
             return
 
-        context.user_data[
-            "cipagames_source_chat_id"
-        ] = source_chat_id
+        set_state(context, SOURCE_CHAT, source_chat_id)
 
         await send_cipagames_menu(
             context.bot,
@@ -723,9 +847,9 @@ async def game_private_start(update, context):
             chat_id,
             game_id,
         )
-        if not game or game["status"] != "active":
+        if not game or game["status"] not in ("active", "pending"):
             await message.reply_text(
-                "🐔 Ця гра вже не активна або не знайдена."
+                "🐔 Ця гра вже завершена або не знайдена."
             )
             return
 
@@ -745,22 +869,36 @@ async def game_private_start(update, context):
             )
             return
 
-        context.user_data["game_rules_edit"] = {
+        if has_other_flow(context):
+            await message.reply_text(FLOW_BUSY_TEXT)
+            return
+
+        token = secrets.token_hex(8)
+        await send_text_to_chat(
+            context.bot, message.chat_id,
+            f"✏️ Редагування правил гри «{game['name']}».\n\n"
+            f"Поточні правила:\n{game['rules']}",
+        )
+        await message.reply_text(
+            "Надішли нові правила одним повідомленням.",
+            reply_markup=_rules_edit_markup(token),
+        )
+        set_state(context, RULES_EDIT, {
             "chat_id": chat_id,
             "game_id": game_id,
-        }
-
-        await message.reply_text(
-            f"✏️ Редагування правил гри «{game['name']}».\n\n"
-            f"Поточні правила:\n{game['rules']}\n\n"
-            "Надішли нові правила одним повідомленням."
-        )
+            "previous_rules": game["rules"],
+            "token": token,
+        })
         return
 
     if not payload.startswith("gameadd_"):
         await message.reply_text(
             "Це посилання не запускає форму додавання гри."
         )
+        return
+
+    if has_other_flow(context):
+        await message.reply_text(FLOW_BUSY_TEXT)
         return
 
     try:
@@ -819,14 +957,14 @@ async def game_private_start(update, context):
         else user.full_name
     )
 
-    context.user_data["game_form"] = {
+    start_game_form(context, {
         "chat_id": chat_id,
         "field_index": 0,
         "data": {
             "author": author,
             "author_user_id": user.id,
         },
-    }
+    })
 
     await message.reply_text(
         "🎮 Починаємо додавання нової гри.\n\n"
@@ -839,7 +977,8 @@ async def game_private_start(update, context):
         "• хештег гри.\n\n"
         f"Автор буде вказаний автоматично: {author}.\n\n"
         "Після заповнення всіх полів зможеш підтвердити або відмінити додавання гри.\n\n"
-        f"{GAME_FIELDS[0][1]}"
+        f"{GAME_FIELDS[0][1]}",
+        reply_markup=_game_form_back_markup(0),
     )
 
 
@@ -848,10 +987,14 @@ async def game_private_message(update, context):
     if not message or message.chat.type != ChatType.PRIVATE:
         return
 
-    rules_edit = context.user_data.get(
-        "game_rules_edit"
-    )
+    rules_edit = get_state(context, RULES_EDIT)
     if rules_edit:
+        if "new_rules" in rules_edit:
+            await message.reply_text(
+                "🐔 Підтвердь або відміни зміни в попередньому повідомленні."
+            )
+            return
+
         value = (message.text or "").strip()
         if not value:
             await message.reply_text(
@@ -861,65 +1004,52 @@ async def game_private_message(update, context):
 
         chat_id = rules_edit["chat_id"]
         game_id = rules_edit["game_id"]
-        game = get_game_by_id(
-            chat_id,
-            game_id,
-        )
-
-        if not game or game["status"] != "active":
-            context.user_data.pop(
-                "game_rules_edit",
-                None,
-            )
-            await message.reply_text(
-                "🐔 Ця гра вже не активна або не знайдена."
-            )
+        game = get_game_by_id(chat_id, game_id)
+        if not game or game["status"] not in ("active", "pending"):
+            pop_state(context, RULES_EDIT)
+            await message.reply_text("🐔 Ця гра вже завершена або не знайдена.")
             return
 
         try:
             allowed = await _can_manage_game(
-                game,
-                update.effective_user,
-                chat_id,
-                context,
+                game, update.effective_user, chat_id, context
             )
         except TelegramError:
             allowed = False
-
         if not allowed:
-            context.user_data.pop(
-                "game_rules_edit",
-                None,
-            )
+            pop_state(context, RULES_EDIT)
             await message.reply_text(
                 "🐔 Редагувати правила може лише автор гри або адмін."
             )
             return
 
-        if not update_game_rules(
-            chat_id,
-            game_id,
-            value,
-        ):
-            context.user_data.pop(
-                "game_rules_edit",
-                None,
-            )
+        if value == game["rules"]:
             await message.reply_text(
-                "🐔 Не вдалося оновити правила гри."
+                "🐔 Правила не змінилися. Надішли новий текст або відміни редагування."
             )
             return
 
-        context.user_data.pop(
-            "game_rules_edit",
-            None,
+        texts = (
+            _game_details_text(game, value),
+            _rules_preview(game, value),
+            _rules_announcement(game, value),
         )
+        if any(len(text.encode("utf-16-le")) // 2 > 4096 for text in texts):
+            await message.reply_text(
+                "🐔 Правила задовгі для одного повідомлення. Скороти текст і спробуй ще раз."
+            )
+            return
+
+        token = secrets.token_hex(8)
         await message.reply_text(
-            f"✅ Правила гри «{game['name']}» оновлено."
+            _rules_preview(game, value),
+            reply_markup=_rules_edit_markup(token, confirm=True),
         )
+        rules_edit["token"] = token
+        rules_edit["new_rules"] = value
         return
 
-    form = context.user_data.get("game_form")
+    form = get_state(context, GAME_FORM)
     if not form:
         return
 
@@ -997,14 +1127,10 @@ async def game_private_message(update, context):
 
     data = form["data"]
 
-    context.user_data["game_form_pending"] = {
+    stage_game_form(context, {
         "chat_id": form["chat_id"],
         "data": dict(data),
-    }
-    context.user_data.pop(
-        "game_form",
-        None,
-    )
+    })
 
     preview = (
         "🎮 Перевір гру перед додаванням:\n\n"
@@ -1052,16 +1178,18 @@ async def game_form_callback(update, context):
 
     data = query.data or ""
 
+    if data == GAME_FORM_CANCEL_CALLBACK and get_state(context, GAME_FORM):
+        pop_state(context, GAME_FORM)
+        await query.edit_message_text("❌ Додавання гри відмінено.")
+        return
+
     if data.startswith(GAME_FORM_BACK_PREFIX):
         back_target = data.removeprefix(
             GAME_FORM_BACK_PREFIX
         )
 
         if back_target == "preview":
-            pending = context.user_data.pop(
-                "game_form_pending",
-                None,
-            )
+            pending = pop_state(context, GAME_PENDING)
             if not pending:
                 await query.edit_message_text(
                     "🐔 Ця форма вже неактивна."
@@ -1069,11 +1197,11 @@ async def game_form_callback(update, context):
                 return
 
             field_index = len(GAME_FIELDS) - 1
-            context.user_data["game_form"] = {
+            start_game_form(context, {
                 "chat_id": pending["chat_id"],
                 "field_index": field_index,
                 "data": dict(pending["data"]),
-            }
+            })
 
             await query.edit_message_text(
                 GAME_FIELDS[field_index][1],
@@ -1088,7 +1216,7 @@ async def game_form_callback(update, context):
         except ValueError:
             return
 
-        form = context.user_data.get("game_form")
+        form = get_state(context, GAME_FORM)
         if (
             not form
             or current_index <= 0
@@ -1107,9 +1235,7 @@ async def game_form_callback(update, context):
         )
         return
 
-    pending = context.user_data.get(
-        "game_form_pending"
-    )
+    pending = get_state(context, GAME_PENDING)
 
     if not pending:
         await query.edit_message_text(
@@ -1118,10 +1244,7 @@ async def game_form_callback(update, context):
         return
 
     if query.data == GAME_FORM_CANCEL_CALLBACK:
-        context.user_data.pop(
-            "game_form_pending",
-            None,
-        )
+        pop_state(context, GAME_PENDING)
         await query.edit_message_text(
             "❌ Додавання гри відмінено."
         )
@@ -1146,10 +1269,7 @@ async def game_form_callback(update, context):
             hashtag=data["hashtag"],
         )
     except ActiveGameLimitReached as exc:
-        context.user_data.pop(
-            "game_form_pending",
-            None,
-        )
+        pop_state(context, GAME_PENDING)
         await query.edit_message_text(
             "🐔 Усі щаблі насісту зайняті :(\n\n"
             "Поки ти заповнювала форму, активних ігор "
@@ -1188,9 +1308,8 @@ async def game_form_callback(update, context):
 
     announcement_sent = True
     try:
-        await context.bot.send_message(
-            chat_id=chat_id,
-            text=group_announcement,
+        await send_text_to_chat(
+            context.bot, chat_id, group_announcement
         )
     except TelegramError:
         announcement_sent = False
@@ -1207,10 +1326,7 @@ async def game_form_callback(update, context):
             data["hashtag"],
         )
 
-    context.user_data.pop(
-        "game_form_pending",
-        None,
-    )
+    pop_state(context, GAME_PENDING)
 
     if announcement_sent:
         await query.edit_message_text(
