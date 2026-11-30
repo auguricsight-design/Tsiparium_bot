@@ -1,4 +1,9 @@
 import logging
+from private_state import (
+    INFO_SECTION, INFO_NAME, FLOW_BUSY_TEXT, get_state, clear_info,
+    start_info, has_other_flow,
+)
+from telegram_delivery import send_text_to_chat, split_message
 from telegram.error import BadRequest, Forbidden, TelegramError
 import re
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -56,97 +61,13 @@ async def is_chat_admin(
     )
 
 
-async def send_long_message(
-    telegram_message,
-    text,
-    max_length=3900,
-):
-    if len(text) <= max_length:
-        await telegram_message.reply_text(text)
-        return
-
-    chunks = []
-    current = ""
-
-    for paragraph in text.split("\n\n"):
-        candidate = (
-            current
-            + ("\n\n" if current else "")
-            + paragraph
-        )
-
-        if len(candidate) <= max_length:
-            current = candidate
-        else:
-            if current:
-                chunks.append(current)
-
-            while len(paragraph) > max_length:
-                chunks.append(
-                    paragraph[:max_length]
-                )
-                paragraph = paragraph[
-                    max_length:
-                ]
-
-            current = paragraph
-
-    if current:
-        chunks.append(current)
-
-    for chunk in chunks:
-        await telegram_message.reply_text(
-            chunk
-        )
+async def send_long_message(telegram_message, text, max_length=3900):
+    for chunk in split_message(text, max_length):
+        await telegram_message.reply_text(chunk)
 
 
-async def send_long_message_to_chat(
-    bot,
-    chat_id,
-    text,
-    max_length=3900,
-):
-    if len(text) <= max_length:
-        await bot.send_message(
-            chat_id=chat_id,
-            text=text,
-        )
-        return
-
-    chunks = []
-    current = ""
-
-    for paragraph in text.split("\n\n"):
-        candidate = (
-            current
-            + ("\n\n" if current else "")
-            + paragraph
-        )
-
-        if len(candidate) <= max_length:
-            current = candidate
-        else:
-            if current:
-                chunks.append(current)
-
-            while len(paragraph) > max_length:
-                chunks.append(
-                    paragraph[:max_length]
-                )
-                paragraph = paragraph[
-                    max_length:
-                ]
-
-            current = paragraph
-
-    if current:
-        chunks.append(current)
-
-    for chunk in chunks:
-        await bot.send_message(
-            chat_id=chat_id,
-            text=chunk,
-        )
+async def send_long_message_to_chat(bot, chat_id, text, max_length=3900):
+    await send_text_to_chat(bot, chat_id, text, max_length=max_length)
 
 
 async def cipahow(
@@ -516,8 +437,7 @@ async def cipainfo_callback(update, context):
     await query.answer()
 
     if query.data == CIPAINFO_ADD_FRESH_CALLBACK:
-        context.user_data.pop("cipainfo_add_section", None)
-        context.user_data.pop("cipainfo_add_section_name", None)
+        clear_info(context)
         await query.edit_message_text(
             "➕ Що хочеш додати свіженького?",
             reply_markup=cipainfo_add_fresh_markup(),
@@ -535,11 +455,13 @@ async def cipainfo_callback(update, context):
             CIPAINFO_ADD_DESIGNERS_CALLBACK: "ціпи-дизайнери",
         }
 
-        context.user_data["cipainfo_add_section"] = (
-            CIPAINFO_ADD_SECTION_KEYS[query.data]
-        )
-        context.user_data["cipainfo_add_section_name"] = (
-            section_names[query.data]
+        if has_other_flow(context, allowed=(INFO_SECTION,)):
+            await query.message.reply_text(FLOW_BUSY_TEXT)
+            return
+
+        start_info(
+            context, CIPAINFO_ADD_SECTION_KEYS[query.data],
+            section_names[query.data],
         )
 
         await query.edit_message_text(
@@ -556,8 +478,7 @@ async def cipainfo_callback(update, context):
 
 
     if query.data == CIPAINFO_MENU_CALLBACK:
-        context.user_data.pop("cipainfo_add_section", None)
-        context.user_data.pop("cipainfo_add_section_name", None)
+        clear_info(context)
         await query.edit_message_text(
             "🐔 Корисна інформація Ціпаріуму\n\nЩо саме хочеш переглянути?",
             reply_markup=cipainfo_menu_markup(),
@@ -598,9 +519,7 @@ async def cipainfo_callback(update, context):
 
 
 async def cipainfo_add_message(update, context):
-    pending_section = context.user_data.get(
-        "cipainfo_add_section"
-    )
+    pending_section = get_state(context, INFO_SECTION)
 
     if not pending_section:
         return
@@ -633,10 +552,7 @@ async def cipainfo_add_message(update, context):
             )
             return
 
-        section_name = context.user_data.get(
-            "cipainfo_add_section_name",
-            pending_section,
-        )
+        section_name = get_state(context, INFO_NAME, pending_section)
 
         append_static_content(
             pending_section,
@@ -653,14 +569,7 @@ async def cipainfo_add_message(update, context):
             submitted_text.strip(),
         )
 
-        context.user_data.pop(
-            "cipainfo_add_section",
-            None,
-        )
-        context.user_data.pop(
-            "cipainfo_add_section_name",
-            None,
-        )
+        clear_info(context)
 
         await message.reply_text(
             "🐔 Свіженьке додано!\n\n"
