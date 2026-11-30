@@ -11,6 +11,7 @@ from telegram.ext import (
 )
 
 from logging_config import configure_logging
+from private_state import INFO_SECTION, RULES_EDIT, get_state
 
 from config import (
     TELEGRAM_BOT_TOKEN,
@@ -76,7 +77,11 @@ async def error_handler(
 
 
 async def private_text_router(update, context):
-    if context.user_data.get("cipainfo_add_section"):
+    if get_state(context, RULES_EDIT):
+        await game_private_message(update, context)
+        return
+
+    if get_state(context, INFO_SECTION):
         await cipainfo_add_message(
             update,
             context,
