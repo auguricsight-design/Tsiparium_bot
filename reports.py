@@ -1,4 +1,5 @@
 import logging
+from telegram_delivery import send_text_to_chat
 from telegram import Update
 from telegram.ext import ContextTypes
 
@@ -13,7 +14,6 @@ from commands import (
     require_group_chat,
     human_log_time,
     send_long_message,
-    send_long_message_to_chat,
 )
 from messages_db import (
     get_messages_for_period,
@@ -381,7 +381,8 @@ async def zvit(
             human_log_time(),
         )
 
-        await context.bot.send_message(
+        await send_text_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             text=(
                 "Не вдалося створити "
@@ -398,7 +399,7 @@ async def zvit(
         requested_message_limit=message_limit,
     )
 
-    await send_long_message_to_chat(
+    await send_text_to_chat(
         context.bot,
         message.chat_id,
         header + summary,
