@@ -1,4 +1,5 @@
 import logging
+from telegram_delivery import send_text_to_chat, send_photo_to_chat
 import base64
 import json
 import re
@@ -342,7 +343,8 @@ async def portrait(
             requested_username=requested_username,
         )
 
-        await context.bot.send_photo(
+        await send_photo_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             photo=image_file,
             caption=(
@@ -373,7 +375,8 @@ async def portrait(
             message.chat_id,
         )
 
-        await context.bot.send_message(
+        await send_text_to_chat(
+            context.bot,
             chat_id=message.chat_id,
             text=(
                 "🐔 Не вдалося згенерувати "
