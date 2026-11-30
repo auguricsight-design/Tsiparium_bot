@@ -17,6 +17,7 @@ from game_db import (
     get_active_games_count,
     get_active_games,
     get_known_chat_ids,
+    update_game_rules,
 )
 
 
@@ -166,7 +167,7 @@ def _format_cipagames_text(games_list):
     )
 
 
-async def _can_finish_game(
+async def _can_manage_game(
     game,
     user,
     source_chat_id,
@@ -488,7 +489,7 @@ async def cipagames_callback(update, context):
             )
             return
 
-        if not await _can_finish_game(
+        if not await _can_manage_game(
             game,
             update.effective_user,
             source_chat_id,
@@ -562,14 +563,29 @@ async def cipagames_callback(update, context):
 
         buttons = [[back_button]]
 
-        if await _can_finish_game(
+        if await _can_manage_game(
             game,
             update.effective_user,
             source_chat_id,
             context,
         ):
+            bot_info = await context.bot.get_me()
             buttons.insert(
                 0,
+                [
+                    InlineKeyboardButton(
+                        "✏️ Редагувати правила",
+                        url=(
+                            f"https://t.me/{bot_info.username}"
+                            f"?start=gameeditrules_"
+                            f"{source_chat_id}_{game_id}_"
+                            f"{update.effective_user.id}"
+                        ),
+                    )
+                ],
+            )
+            buttons.insert(
+                1,
                 [
                     InlineKeyboardButton(
                         "🏁 Завершити гру",
@@ -678,6 +694,69 @@ async def game_private_start(update, context):
         return
 
     payload = context.args[0]
+
+    if payload.startswith("gameeditrules_"):
+        try:
+            raw = payload.removeprefix(
+                "gameeditrules_"
+            )
+            chat_id_text, game_id_text, requester_id_text = raw.rsplit(
+                "_",
+                2,
+            )
+            chat_id = int(chat_id_text)
+            game_id = int(game_id_text)
+            requester_id = int(requester_id_text)
+        except (ValueError, TypeError):
+            await message.reply_text(
+                "Не вдалося прочитати посилання для редагування правил."
+            )
+            return
+
+        if requester_id != user.id:
+            await message.reply_text(
+                "Це посилання створене для іншої ціпочки."
+            )
+            return
+
+        game = get_game_by_id(
+            chat_id,
+            game_id,
+        )
+        if not game or game["status"] != "active":
+            await message.reply_text(
+                "🐔 Ця гра вже не активна або не знайдена."
+            )
+            return
+
+        try:
+            allowed = await _can_manage_game(
+                game,
+                user,
+                chat_id,
+                context,
+            )
+        except TelegramError:
+            allowed = False
+
+        if not allowed:
+            await message.reply_text(
+                "🐔 Редагувати правила може лише автор гри або адмін."
+            )
+            return
+
+        context.user_data["game_rules_edit"] = {
+            "chat_id": chat_id,
+            "game_id": game_id,
+        }
+
+        await message.reply_text(
+            f"✏️ Редагування правил гри «{game['name']}».\n\n"
+            f"Поточні правила:\n{game['rules']}\n\n"
+            "Надішли нові правила одним повідомленням."
+        )
+        return
+
     if not payload.startswith("gameadd_"):
         await message.reply_text(
             "Це посилання не запускає форму додавання гри."
@@ -767,6 +846,77 @@ async def game_private_start(update, context):
 async def game_private_message(update, context):
     message = update.effective_message
     if not message or message.chat.type != ChatType.PRIVATE:
+        return
+
+    rules_edit = context.user_data.get(
+        "game_rules_edit"
+    )
+    if rules_edit:
+        value = (message.text or "").strip()
+        if not value:
+            await message.reply_text(
+                "Правила не можуть бути порожніми. Спробуй ще раз."
+            )
+            return
+
+        chat_id = rules_edit["chat_id"]
+        game_id = rules_edit["game_id"]
+        game = get_game_by_id(
+            chat_id,
+            game_id,
+        )
+
+        if not game or game["status"] != "active":
+            context.user_data.pop(
+                "game_rules_edit",
+                None,
+            )
+            await message.reply_text(
+                "🐔 Ця гра вже не активна або не знайдена."
+            )
+            return
+
+        try:
+            allowed = await _can_manage_game(
+                game,
+                update.effective_user,
+                chat_id,
+                context,
+            )
+        except TelegramError:
+            allowed = False
+
+        if not allowed:
+            context.user_data.pop(
+                "game_rules_edit",
+                None,
+            )
+            await message.reply_text(
+                "🐔 Редагувати правила може лише автор гри або адмін."
+            )
+            return
+
+        if not update_game_rules(
+            chat_id,
+            game_id,
+            value,
+        ):
+            context.user_data.pop(
+                "game_rules_edit",
+                None,
+            )
+            await message.reply_text(
+                "🐔 Не вдалося оновити правила гри."
+            )
+            return
+
+        context.user_data.pop(
+            "game_rules_edit",
+            None,
+        )
+        await message.reply_text(
+            f"✅ Правила гри «{game['name']}» оновлено."
+        )
         return
 
     form = context.user_data.get("game_form")
