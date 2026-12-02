@@ -1,7 +1,11 @@
 """Game text formatting, keyboards and callback identifiers."""
 
+from calendar import monthrange
+from datetime import datetime
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from config import MAX_ACTIVE_GAMES
+from config import KYIV_TZ, MAX_ACTIVE_GAMES
+from game_db import parse_game_date
 
 
 CIPAGAMES_MENU_PREFIX = "cipagames:menu:"
@@ -86,58 +90,74 @@ def _cipagames_markup(
     return InlineKeyboardMarkup(rows)
 
 
-def _cipagames_menu_text(games_list):
-    active_count = sum(game["status"] == "active" for game in games_list)
-    pending_count = sum(game["status"] == "pending" for game in games_list)
-
-    if active_count:
-        text = (
-            "🎮 Активні ігри Ціпаріума\n\n"
-            f"Зараз активних ігор: "
-            f"{active_count}/{MAX_ACTIVE_GAMES}.\n\n"
-            "Обери гру, щоб переглянути деталі та правила."
-        )
-    else:
-        text = (
-            "🎮 Активні ігри Ціпаріума\n\n"
-            "Зараз активних ігор немає."
-        )
-
-    if pending_count:
-        text += f"\n\nЗапланованих ігор: {pending_count}. Обери гру, щоб переглянути деталі."
-
-    if active_count >= MAX_ACTIVE_GAMES:
-        text += (
-            "\n\n🐔 Усі щаблі насісту зайняті — "
-            "нову гру можна буде додати після завершення "
-            "однієї з активних."
-        )
-
-    return text
+def _next_month_date(today):
+    year = today.year + (today.month == 12)
+    month = today.month % 12 + 1
+    day = min(today.day, monthrange(year, month)[1])
+    return today.replace(year=year, month=month, day=day)
 
 
-def _format_cipagames_text(games_list):
-    if not games_list:
-        return (
-            "🎮 Активних ігор зараз немає.\n\n"
-            "Правила гри можна почитати, викликавши /cipagames."
-        )
+def _format_upcoming_games(events, date_label):
+    return ", ".join(
+        f'гра "{game["name"]}" ({date_label} {date:%d.%m.%Y})'
+        for date, game in events
+    )
 
-    blocks = []
+
+def _upcoming_games_text(games_list, today):
+    end = _next_month_date(today)
+    starts = []
+    finishes = []
 
     for game in games_list:
-        blocks.append(
-            f"{game['name']}\n\n"
-            f"Організатор: {game['author']}\n"
-            f"Хештег: {game['hashtag']}\n"
-            f"{game['start_at']}–{game['finish_at']}"
+        if game["status"] not in ("active", "pending"):
+            continue
+
+        start = parse_game_date(game["start_at"])
+        finish = parse_game_date(game["finish_at"])
+
+        if game["status"] == "pending" and start and today < start <= end:
+            starts.append((start, game))
+
+        if finish and today <= finish <= end:
+            finishes.append((finish, game))
+
+    starts.sort(key=lambda event: event[0])
+    finishes.sort(key=lambda event: event[0])
+
+    if starts:
+        start_text = _format_upcoming_games(starts, "старт")
+        start_verb = "стартує" if len(starts) == 1 else "стартують"
+        text = f"Найближчим часом {start_verb} {start_text}"
+        if finishes:
+            finish_text = _format_upcoming_games(finishes, "фініш")
+            finish_verb = "закінчується" if len(finishes) == 1 else "закінчуються"
+            text += f", але {finish_verb} {finish_text}"
+        return text
+
+    if finishes:
+        finish_text = _format_upcoming_games(finishes, "фініш")
+        return (
+            "Найближчим часом нового не починаєм, "
+            f"але завершуємо грати в {finish_text}"
         )
 
-    return (
-        "\n\n".join(blocks)
-        + "\n\n"
-        + "Правила гри можна почитати, викликавши /cipagames."
-    )
+    return "Найближчим часом нові ігри не стартують і не закінчуються"
+
+
+def _cipagames_menu_text(games_list, today=None):
+    today = today if today is not None else datetime.now(KYIV_TZ).date()
+    active_games = [game for game in games_list if game["status"] == "active"]
+    sections = [
+        "🎮 Активні ігри Ціпаріума",
+        f"Зараз активних ігор: {len(active_games)}/{MAX_ACTIVE_GAMES}",
+    ]
+    sections.extend(game["name"] for game in active_games)
+    sections.extend([
+        _upcoming_games_text(games_list, today),
+        "Обери гру, щоб переглянути деталі та правила.",
+    ])
+    return "\n\n".join(sections)
 
 
 def _game_details_text(game, rules):
@@ -225,29 +245,6 @@ def _game_form_confirm_markup():
                         f"{GAME_FORM_BACK_PREFIX}preview"
                     ),
                 ),
-            ],
-        ])
-
-
-def _group_menu_markup(chat_id):
-    return InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "📋 Список активних ігор",
-                    callback_data=(
-                        f"{CIPAGAMES_ADMIN_LIST_PREFIX}"
-                        f"{chat_id}"
-                    ),
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "🎮 В меню",
-                    callback_data=(
-                        f"{CIPAGAMES_ADMIN_MENU_PREFIX}"
-                        f"{chat_id}"
-                    ),
-                )
             ],
         ])
 

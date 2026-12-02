@@ -12,7 +12,7 @@ class ActiveGameLimitReached(Exception):
         )
 
 
-def _parse_game_start_date(value):
+def parse_game_date(value):
     if not value:
         return None
 
@@ -85,7 +85,7 @@ def _refresh_game_statuses_in_db(db, chat_id=None, now=None):
 
     for row in rows:
         try:
-            start_date = _parse_game_start_date(
+            start_date = parse_game_date(
                 row["start_at"]
             )
         except (TypeError, ValueError):
@@ -145,7 +145,7 @@ def add_game_with_limit(
     """
     created_at = datetime.now(timezone.utc).isoformat()
     now = datetime.now(KYIV_TZ)
-    parsed_start = _parse_game_start_date(start_at)
+    parsed_start = parse_game_date(start_at)
     if not parsed_start:
         raise ValueError("Invalid start_at date")
     status = _status_from_start(parsed_start, now.date())

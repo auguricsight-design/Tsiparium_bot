@@ -7,7 +7,7 @@ from config import MAX_ACTIVE_GAMES
 from private_state import SOURCE_CHAT, get_state, set_state
 from game_db import (
     refresh_game_statuses, mark_game_completed, get_game_by_id,
-    get_active_games_count, get_active_games, get_known_chat_ids, get_unfinished_games,
+    get_active_games_count, get_known_chat_ids, get_unfinished_games,
 )
 from telegram_helpers import is_chat_admin
 from game_permissions import _can_manage_game
@@ -16,7 +16,7 @@ from game_views import (
     CIPAGAMES_MENU_PREFIX, CIPAGAMES_GAME_PREFIX, CIPAGAMES_LIMIT_PREFIX,
     CIPAGAMES_FINISH_PREFIX, CIPAGAMES_ADMIN_LIST_PREFIX, CIPAGAMES_ADMIN_MENU_PREFIX,
     RULES_EDIT_PREFIX, _cipagames_markup, _cipagames_menu_text,
-    _format_cipagames_text, _game_details_text, _group_menu_markup,
+    _game_details_text,
     _game_back_button, _game_back_markup, _game_detail_markup,
     _game_limit_text, _game_finished_text,
 )
@@ -123,9 +123,10 @@ async def cipagames(update, context):
 
     set_state(context, SOURCE_CHAT, chat.id)
 
-    await message.reply_text(
-        "🎮 Що показати?",
-        reply_markup=_group_menu_markup(chat.id),
+    await send_cipagames_menu(
+        context.bot,
+        chat.id,
+        chat.id,
     )
 
 
@@ -142,59 +143,21 @@ async def cipagames_callback(update, context):
 
     await query.answer()
 
-    if data.startswith(CIPAGAMES_ADMIN_LIST_PREFIX):
+    # Keep old group-menu callbacks working for messages sent before this change.
+    menu_prefix = next(
+        (
+            prefix for prefix in (
+                CIPAGAMES_ADMIN_LIST_PREFIX,
+                CIPAGAMES_ADMIN_MENU_PREFIX,
+                CIPAGAMES_MENU_PREFIX,
+            )
+            if data.startswith(prefix)
+        ),
+        None,
+    )
+    if menu_prefix:
         try:
-            source_chat_id = int(
-                data.removeprefix(
-                    CIPAGAMES_ADMIN_LIST_PREFIX
-                )
-            )
-        except ValueError:
-            return
-
-        games_list = get_active_games(
-            source_chat_id
-        )
-
-        await query.edit_message_text(
-            _format_cipagames_text(
-                games_list
-            )
-        )
-        return
-
-    if data.startswith(CIPAGAMES_ADMIN_MENU_PREFIX):
-        try:
-            source_chat_id = int(
-                data.removeprefix(
-                    CIPAGAMES_ADMIN_MENU_PREFIX
-                )
-            )
-        except ValueError:
-            return
-
-        set_state(context, SOURCE_CHAT, source_chat_id)
-
-        bot_info = await context.bot.get_me()
-        games_list = get_unfinished_games(source_chat_id)
-
-        await query.edit_message_text(
-            text=_cipagames_menu_text(games_list),
-            reply_markup=_cipagames_markup(
-                games_list,
-                source_chat_id,
-                bot_info.username,
-            ),
-        )
-        return
-
-    if data.startswith(CIPAGAMES_MENU_PREFIX):
-        try:
-            source_chat_id = int(
-                data.removeprefix(
-                    CIPAGAMES_MENU_PREFIX
-                )
-            )
+            source_chat_id = int(data.removeprefix(menu_prefix))
         except ValueError:
             return
 
