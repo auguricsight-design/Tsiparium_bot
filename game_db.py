@@ -335,3 +335,42 @@ def get_game_by_id(chat_id, game_id):
             """,
             (chat_id, game_id),
         ).fetchone()
+
+
+def get_pending_start_reminders(start_date):
+    """Find pending group games starting on the requested Kyiv date."""
+    with get_db() as db:
+        rows = db.execute(
+            """
+            SELECT id, chat_id, name, start_at
+            FROM games
+            WHERE status = 'pending'
+              AND chat_id < 0
+              AND start_reminder_claimed_at IS NULL
+            ORDER BY chat_id, id
+            """
+        ).fetchall()
+
+    return [
+        row for row in rows
+        if parse_game_date(row["start_at"]) == start_date
+    ]
+
+
+def claim_game_start_reminder(chat_id, game_id, start_at):
+    """Atomically claim one reminder before calling Telegram."""
+    with get_db() as db:
+        cursor = db.execute(
+            """
+            UPDATE games
+            SET start_reminder_claimed_at = ?
+            WHERE chat_id = ?
+              AND id = ?
+              AND status = 'pending'
+              AND start_at = ?
+              AND start_reminder_claimed_at IS NULL
+            """,
+            (datetime.now(timezone.utc).isoformat(), chat_id, game_id, start_at),
+        )
+        claimed = cursor.rowcount == 1
+    return claimed

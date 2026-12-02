@@ -30,6 +30,7 @@ from db import (
 )
 from messages_db import save_message
 from reports import zvit
+from game_reminders import game_start_reminder_job
 from daily_cipa import (
     dailycipa,
     dailycipawhy,
@@ -272,6 +273,16 @@ def main():
             tzinfo=KYIV_TZ,
         ),
         name="daily_game_status_job",
+    )
+
+    app.job_queue.run_daily(
+        game_start_reminder_job,
+        time=time(
+            hour=20,
+            minute=0,
+            tzinfo=KYIV_TZ,
+        ),
+        name="daily_game_start_reminder_job",
     )
 
     app.job_queue.run_daily(
