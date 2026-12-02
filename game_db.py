@@ -357,20 +357,25 @@ def get_pending_start_reminders(start_date):
     ]
 
 
-def claim_game_start_reminder(chat_id, game_id, start_at):
-    """Atomically claim one reminder before calling Telegram."""
+def claim_game_start_reminders(chat_id, games):
+    """Atomically claim the group's reminders as one batch."""
+    claimed = []
+    claimed_at = datetime.now(timezone.utc).isoformat()
     with get_db() as db:
-        cursor = db.execute(
-            """
-            UPDATE games
-            SET start_reminder_claimed_at = ?
-            WHERE chat_id = ?
-              AND id = ?
-              AND status = 'pending'
-              AND start_at = ?
-              AND start_reminder_claimed_at IS NULL
-            """,
-            (datetime.now(timezone.utc).isoformat(), chat_id, game_id, start_at),
-        )
-        claimed = cursor.rowcount == 1
+        db.execute("BEGIN IMMEDIATE")
+        for game in games:
+            cursor = db.execute(
+                """
+                UPDATE games
+                SET start_reminder_claimed_at = ?
+                WHERE chat_id = ?
+                  AND id = ?
+                  AND status = 'pending'
+                  AND start_at = ?
+                  AND start_reminder_claimed_at IS NULL
+                """,
+                (claimed_at, chat_id, game["id"], game["start_at"]),
+            )
+            if cursor.rowcount == 1:
+                claimed.append(game)
     return claimed

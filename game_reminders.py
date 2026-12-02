@@ -1,50 +1,62 @@
-"""Scheduled reminders one week before a game's start."""
+"""Scheduled group reminders one week before game starts."""
 
 import logging
 from datetime import datetime, timedelta
+from itertools import groupby
 
 from telegram.error import TelegramError
 
 from config import KYIV_TZ
-from game_db import get_pending_start_reminders, claim_game_start_reminder
+from game_db import get_pending_start_reminders, claim_game_start_reminders
 from telegram_delivery import send_text_to_chat
 
 
 logger = logging.getLogger(__name__)
 
 
+def format_start_reminder(games):
+    if len(games) == 1:
+        subject = f"гру {games[0]['name']}"
+    else:
+        names = ", ".join(game["name"] for game in games)
+        subject = f"ігри {names}"
+
+    return (
+        "Увага ціпочки!\n"
+        f"Вже через тиждень стартуємо {subject}! "
+        "Підчищаємо пір'ячко, гостримо голочки!"
+    )
+
+
 async def game_start_reminder_job(context):
     start_date = datetime.now(KYIV_TZ).date() + timedelta(days=7)
+    games = get_pending_start_reminders(start_date)
 
-    for game in get_pending_start_reminders(start_date):
-        chat_id = game["chat_id"]
-        game_id = game["id"]
-
-        if not claim_game_start_reminder(chat_id, game_id, game["start_at"]):
+    # The database returns rows ordered by chat_id, then game id.
+    for chat_id, chat_games in groupby(games, key=lambda game: game["chat_id"]):
+        claimed = claim_game_start_reminders(chat_id, chat_games)
+        if not claimed:
             continue
 
-        text = (
-            "Увага ціпочки!\n"
-            f"Вже через тиждень стартуємо гру {game['name']}! "
-            "Підчищаємо пір'ячко, гостримо голочки!"
-        )
+        game_ids = [game["id"] for game in claimed]
 
         try:
-            # No reply target or topic ID: send to the general group chat.
-            await send_text_to_chat(context.bot, chat_id, text)
+            # One announcement per group, without a reply target or topic ID.
+            await send_text_to_chat(
+                context.bot, chat_id, format_start_reminder(claimed)
+            )
         except TelegramError:
-            # Do not automatically repeat an uncertain send: Telegram
-            # may have accepted it before the error was received.
+            # Do not repeat uncertain sends: Telegram may have accepted them.
             logger.exception(
-                "GAME START REMINDER ERROR | chat_id=%s | game_id=%s",
+                "GAME START REMINDER ERROR | chat_id=%s | game_ids=%s",
                 chat_id,
-                game_id,
+                game_ids,
             )
             continue
 
         logger.info(
-            "GAME START REMINDER SENT | chat_id=%s | game_id=%s | start_date=%s",
+            "GAME START REMINDER SENT | chat_id=%s | game_ids=%s | start_date=%s",
             chat_id,
-            game_id,
+            game_ids,
             start_date,
         )
