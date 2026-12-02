@@ -43,3 +43,12 @@ async def send_photo_to_chat(bot, chat_id, photo, caption=None, **kwargs):
     return await bot.send_photo(
         chat_id=chat_id, photo=photo, caption=caption, **kwargs
     )
+
+
+async def send_long_message(telegram_message, text, max_length=3900):
+    for chunk in split_message(text, max_length):
+        await telegram_message.reply_text(chunk)
+
+
+async def send_long_message_to_chat(bot, chat_id, text, max_length=3900):
+    await send_text_to_chat(bot, chat_id, text, max_length=max_length)

@@ -19,7 +19,7 @@ from config import (
     OPENAI_IMAGE_QUALITY,
     MAX_MESSAGES,
 )
-from commands import (
+from telegram_helpers import (
     require_group_chat,
     human_log_time,
     is_chat_admin,

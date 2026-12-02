@@ -18,7 +18,7 @@ from config import (
     PORTRAIT_COOLDOWN_DAYS,
     KYIV_TZ,
 )
-from commands import (
+from telegram_helpers import (
     require_group_chat,
     human_log_time,
     send_long_message,
