@@ -21,21 +21,16 @@ from config import (
     OPENAI_IMAGE_QUALITY,
     KYIV_TZ,
 )
-from commands import (
-    cipainfo_add_message,
-    human_log_time,
-    cipahow,
-    ciparules,
-    cipainfo,
-    cipainfo_callback,
-    welcome_new_members,
-)
+from commands import cipahow, ciparules, welcome_new_members
+from cipainfo import cipainfo, cipainfo_callback, cipainfo_add_message
+from telegram_helpers import human_log_time
 from db import (
     init_db,
     cleanup_old_data_job,
 )
 from messages_db import save_message
 from reports import zvit
+from game_reminders import game_start_reminder_job
 from daily_cipa import (
     dailycipa,
     dailycipawhy,
@@ -278,6 +273,16 @@ def main():
             tzinfo=KYIV_TZ,
         ),
         name="daily_game_status_job",
+    )
+
+    app.job_queue.run_daily(
+        game_start_reminder_job,
+        time=time(
+            hour=20,
+            minute=0,
+            tzinfo=KYIV_TZ,
+        ),
+        name="daily_game_start_reminder_job",
     )
 
     app.job_queue.run_daily(

@@ -29,6 +29,7 @@ def migrate_games_table(db):
             "hashtag": "TEXT",
             "status": "TEXT NOT NULL DEFAULT 'pending'",
             "created_at": "TEXT",
+            "start_reminder_claimed_at": "TEXT",
         },
     )
 
