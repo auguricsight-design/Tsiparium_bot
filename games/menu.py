@@ -10,14 +10,15 @@ from database.game_db import (
     get_active_games_count, get_known_chat_ids, get_unfinished_games,
 )
 from core.telegram_helpers import is_chat_admin
-from games.permissions import _can_manage_game
+from games.permissions import _can_manage_game, _get_group_member
+from core.telegram_delivery import send_text_to_chat
 from games.rules import _game_rules_edit_callback
 from games.views import (
     CIPAGAMES_MENU_PREFIX, CIPAGAMES_GAME_PREFIX, CIPAGAMES_LIMIT_PREFIX,
     CIPAGAMES_FINISH_PREFIX, CIPAGAMES_ADMIN_LIST_PREFIX, CIPAGAMES_ADMIN_MENU_PREFIX,
     RULES_EDIT_PREFIX, _cipagames_markup, _cipagames_menu_text,
     _game_details_text,
-    _game_back_button, _game_back_markup, _game_detail_markup,
+    _game_back_markup, _game_detail_markup,
     _game_limit_text, _game_finished_text,
 )
 
@@ -41,6 +42,7 @@ async def send_cipagames_menu(
             games_list,
             source_chat_id,
             bot_info.username,
+            private=target_chat_id != source_chat_id,
         ),
     )
 
@@ -56,21 +58,16 @@ async def cipagames(update, context):
     if chat.type == ChatType.PRIVATE:
         source_chat_id = get_state(context, SOURCE_CHAT)
 
+        if source_chat_id and not await _get_group_member(source_chat_id, user, context):
+            source_chat_id = None
+            set_state(context, SOURCE_CHAT, None)
+
         if not source_chat_id:
             accessible_chats = []
 
             for candidate_chat_id in get_known_chat_ids():
-                try:
-                    member = await context.bot.get_chat_member(
-                        chat_id=candidate_chat_id,
-                        user_id=user.id,
-                    )
-                    if member.status not in ("left", "kicked"):
-                        accessible_chats.append(
-                            candidate_chat_id
-                        )
-                except TelegramError:
-                    continue
+                if await _get_group_member(candidate_chat_id, user, context):
+                    accessible_chats.append(candidate_chat_id)
 
             if len(accessible_chats) == 1:
                 source_chat_id = accessible_chats[0]
@@ -121,6 +118,9 @@ async def cipagames(update, context):
         )
         return
 
+    if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+
     set_state(context, SOURCE_CHAT, chat.id)
 
     await send_cipagames_menu(
@@ -130,9 +130,59 @@ async def cipagames(update, context):
     )
 
 
+async def _private_game_details(context, source_chat_id, game_id, user):
+    game = get_game_by_id(source_chat_id, game_id)
+    if not game or game["status"] not in ("active", "pending"):
+        return (
+            "🐔 Ця гра вже завершена або не знайдена.",
+            _game_back_markup(source_chat_id),
+        )
+
+    bot_username = None
+    if await _can_manage_game(game, user, source_chat_id, context):
+        bot_info = await context.bot.get_me()
+        bot_username = bot_info.username
+
+    return (
+        _game_details_text(game, game["rules"]),
+        _game_detail_markup(
+            game, source_chat_id, game_id, bot_username,
+            user.id if bot_username is not None else None,
+        ),
+    )
+
+
+async def open_private_game_details(message, user, context, payload):
+    try:
+        chat_id_text, game_id_text = payload.removeprefix("gameview_").split("_", 1)
+        source_chat_id = int(chat_id_text)
+        game_id = int(game_id_text)
+    except ValueError:
+        await message.reply_text("Не вдалося прочитати посилання на гру.")
+        return
+
+    if not await _get_group_member(source_chat_id, user, context):
+        await message.reply_text("Не вдалося підтвердити, що ти є в цьому чаті.")
+        return
+
+    set_state(context, SOURCE_CHAT, source_chat_id)
+    text, markup = await _private_game_details(context, source_chat_id, game_id, user)
+    await send_text_to_chat(
+        context.bot, message.chat_id, text, reply_markup=markup,
+    )
+
+
+async def _menu_view(context, source_chat_id, private):
+    games_list = get_unfinished_games(source_chat_id)
+    bot_info = await context.bot.get_me()
+    return (
+        _cipagames_menu_text(games_list),
+        _cipagames_markup(games_list, source_chat_id, bot_info.username, private=private),
+    )
+
+
 async def cipagames_callback(update, context):
     query = update.callback_query
-
     if not query:
         return
 
@@ -141,167 +191,111 @@ async def cipagames_callback(update, context):
         await _game_rules_edit_callback(update, context)
         return
 
-    await query.answer()
-
-    # Keep old group-menu callbacks working for messages sent before this change.
-    menu_prefix = next(
-        (
-            prefix for prefix in (
-                CIPAGAMES_ADMIN_LIST_PREFIX,
-                CIPAGAMES_ADMIN_MENU_PREFIX,
-                CIPAGAMES_MENU_PREFIX,
-            )
-            if data.startswith(prefix)
-        ),
-        None,
-    )
-    if menu_prefix:
-        try:
-            source_chat_id = int(data.removeprefix(menu_prefix))
-        except ValueError:
-            return
-
-        set_state(context, SOURCE_CHAT, source_chat_id)
-
-        games_list = get_unfinished_games(source_chat_id)
-        bot_info = await context.bot.get_me()
-
-        await query.edit_message_text(
-            text=_cipagames_menu_text(games_list),
-            reply_markup=_cipagames_markup(
-                games_list,
-                source_chat_id,
-                bot_info.username,
-            ),
-        )
+    if not query.message:
+        await query.answer("🐔 Відкрий /cipagames ще раз.", show_alert=True)
         return
 
-    if data.startswith(CIPAGAMES_LIMIT_PREFIX):
-        try:
-            source_chat_id = int(
-                data.removeprefix(
-                    CIPAGAMES_LIMIT_PREFIX
-                )
+    private = query.message.chat.type == ChatType.PRIVATE
+    group = query.message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+
+    prefix = next(
+        (value for value in (
+            CIPAGAMES_ADMIN_LIST_PREFIX, CIPAGAMES_ADMIN_MENU_PREFIX,
+            CIPAGAMES_MENU_PREFIX, CIPAGAMES_LIMIT_PREFIX,
+            CIPAGAMES_FINISH_PREFIX, CIPAGAMES_GAME_PREFIX,
+        ) if data.startswith(value)),
+        None,
+    )
+    if not prefix:
+        await query.answer()
+        return
+
+    game_id = None
+    try:
+        raw = data.removeprefix(prefix)
+        if prefix in (CIPAGAMES_GAME_PREFIX, CIPAGAMES_FINISH_PREFIX):
+            chat_text, game_text = raw.split(":", 1)
+            source_chat_id, game_id = int(chat_text), int(game_text)
+        else:
+            source_chat_id = int(raw)
+    except ValueError:
+        await query.answer()
+        return
+
+    user = update.effective_user
+    if private:
+        if not await _get_group_member(source_chat_id, user, context):
+            await query.answer(
+                "Не вдалося підтвердити, що ти є в цьому чаті.", show_alert=True,
             )
-        except ValueError:
             return
+    elif not group or query.message.chat_id != source_chat_id:
+        await query.answer("🐔 Відкрий /cipagames у потрібній групі.", show_alert=True)
+        return
 
-        refresh_game_statuses(source_chat_id)
-        active_count = get_active_games_count(
-            source_chat_id
-        )
+    # Legacy shared game/finish buttons must never disclose management
+    # controls or complete a game. Replace the old screen with the safe menu.
+    if group and prefix in (CIPAGAMES_GAME_PREFIX, CIPAGAMES_FINISH_PREFIX):
+        await query.answer("🐔 Обери гру в оновленому меню, щоб відкрити її в приваті.", show_alert=True)
+        text, markup = await _menu_view(context, source_chat_id, private=False)
+        await query.edit_message_text(text=text, reply_markup=markup)
+        return
 
+    if prefix in (CIPAGAMES_ADMIN_LIST_PREFIX, CIPAGAMES_ADMIN_MENU_PREFIX, CIPAGAMES_MENU_PREFIX):
+        await query.answer()
+        set_state(context, SOURCE_CHAT, source_chat_id)
+        text, markup = await _menu_view(context, source_chat_id, private=private)
+        await query.edit_message_text(text=text, reply_markup=markup)
+        return
+
+    if prefix == CIPAGAMES_LIMIT_PREFIX:
+        await query.answer()
+        active_count = get_active_games_count(source_chat_id)
         await query.edit_message_text(
             text=_game_limit_text(active_count),
             reply_markup=_game_back_markup(source_chat_id),
         )
         return
 
-    if data.startswith(CIPAGAMES_FINISH_PREFIX):
-        raw = data.removeprefix(
-            CIPAGAMES_FINISH_PREFIX
-        )
-
-        try:
-            chat_id_text, game_id_text = raw.split(
-                ":",
-                1,
-            )
-            source_chat_id = int(chat_id_text)
-            game_id = int(game_id_text)
-        except ValueError:
-            return
-
-        game = get_game_by_id(
-            source_chat_id,
-            game_id,
-        )
-
+    if prefix == CIPAGAMES_FINISH_PREFIX:
+        # Only private chats can reach this branch.
+        game = get_game_by_id(source_chat_id, game_id)
         if not game:
-            await query.edit_message_text(
-                "🐔 Не знайшла цю гру."
-            )
+            await query.answer()
+            await query.edit_message_text("🐔 Не знайшла цю гру.")
             return
-
         if game["status"] == "completed":
+            await query.answer()
             await query.edit_message_text(
                 "✅ Ця гра вже завершена.",
                 reply_markup=_game_back_markup(source_chat_id),
             )
             return
-
-        if not await _can_manage_game(
-            game,
-            update.effective_user,
-            source_chat_id,
-            context,
-        ):
+        if game["status"] != "active":
+            await query.answer("🐔 Гра ще не стартувала.", show_alert=True)
+            return
+        if not await _can_manage_game(game, user, source_chat_id, context):
             await query.answer(
-                "Цю гру може завершити лише її автор або адмін.",
-                show_alert=True,
+                "Цю гру може завершити лише її автор або адмін.", show_alert=True,
             )
             return
 
-        if mark_game_completed(
-            source_chat_id,
-            game_id,
-        ):
+        await query.answer()
+        if mark_game_completed(source_chat_id, game_id):
             await query.edit_message_text(
                 _game_finished_text(game),
                 reply_markup=_game_back_markup(source_chat_id),
             )
         return
 
-    if data.startswith(CIPAGAMES_GAME_PREFIX):
-        raw = data.removeprefix(
-            CIPAGAMES_GAME_PREFIX
-        )
-
-        try:
-            chat_id_text, game_id_text = raw.split(
-                ":",
-                1,
-            )
-            source_chat_id = int(chat_id_text)
-            game_id = int(game_id_text)
-        except ValueError:
-            return
-
-        game = get_game_by_id(
-            source_chat_id,
-            game_id,
-        )
-
-        back_button = _game_back_button(source_chat_id)
-
-        if not game or game["status"] not in ("active", "pending"):
-            await query.edit_message_text(
-                "🐔 Ця гра вже завершена або не знайдена.",
-                reply_markup=InlineKeyboardMarkup([[
-                    back_button
-                ]]),
-            )
-            return
-
-        bot_username = None
-        if await _can_manage_game(
-            game,
-            update.effective_user,
-            source_chat_id,
-            context,
-        ):
-            bot_info = await context.bot.get_me()
-            bot_username = bot_info.username
-
-        details = _game_details_text(game, game["rules"])
-
-        await query.edit_message_text(
-            text=details,
-            reply_markup=_game_detail_markup(
-                game, source_chat_id, game_id, bot_username,
-                update.effective_user.id if bot_username is not None else None,
-            ),
-        )
+    if prefix == CIPAGAMES_GAME_PREFIX:
+        await query.answer()
+        set_state(context, SOURCE_CHAT, source_chat_id)
+        text, markup = await _private_game_details(context, source_chat_id, game_id, user)
+        if len(text.encode("utf-16-le")) // 2 > 4096:
+            await send_text_to_chat(context.bot, query.message.chat_id, text, reply_markup=markup)
+        else:
+            await query.edit_message_text(text=text, reply_markup=markup)
 
 
 async def cipagamelimit(update, context):

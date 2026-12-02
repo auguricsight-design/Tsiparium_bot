@@ -1,14 +1,17 @@
 """Game entry points and private conversation routing."""
 
 from telegram.constants import ChatType
-from telegram.error import BadRequest, Forbidden, TelegramError
 from database.content_db import get_static_content
 from features.cipainfo import send_cipainfo_menu
 from core.telegram_helpers import send_long_message
 from core.private_state import SOURCE_CHAT, RULES_EDIT, get_state, set_state
-from games.menu import cipagames, cipagames_callback, cipagamelimit, game_status_refresh_job, send_cipagames_menu
+from games.menu import (
+    cipagames, cipagames_callback, cipagamelimit, game_status_refresh_job,
+    send_cipagames_menu, open_private_game_details,
+)
 from games.creation import game_form_callback, start_game_creation, handle_game_creation_message, parse_game_start_date
 from games.rules import start_rules_edit, handle_rules_edit_message
+from games.permissions import _get_group_member
 
 
 async def game_private_start(update, context):
@@ -43,17 +46,8 @@ async def game_private_start(update, context):
             )
             return
 
-        try:
-            member = await context.bot.get_chat_member(
-                chat_id=source_chat_id,
-                user_id=user.id,
-            )
-            if member.status in ("left", "kicked"):
-                raise ValueError("not a member")
-        except (Forbidden, BadRequest, TelegramError, ValueError):
-            await message.reply_text(
-                "Не вдалося підтвердити, що ти є в цьому чаті."
-            )
+        if not await _get_group_member(source_chat_id, user, context):
+            await message.reply_text("Не вдалося підтвердити, що ти є в цьому чаті.")
             return
 
         set_state(context, SOURCE_CHAT, source_chat_id)
@@ -87,6 +81,10 @@ async def game_private_start(update, context):
         return
 
     payload = context.args[0]
+
+    if payload.startswith("gameview_"):
+        await open_private_game_details(message, user, context, payload)
+        return
 
     if payload.startswith("gameeditrules_"):
         await start_rules_edit(message, user, context, payload)
