@@ -266,33 +266,33 @@ def _game_back_markup(source_chat_id):
 def _game_detail_markup(game, source_chat_id, game_id, bot_username=None, user_id=None):
     buttons = [[_game_back_button(source_chat_id)]]
     if bot_username is not None:
-    buttons.insert(
-        0,
-        [
-            InlineKeyboardButton(
-                "✏️ Редагувати правила",
-                url=(
-                    f"https://t.me/{bot_username}"
-                    f"?start=gameeditrules_"
-                    f"{source_chat_id}_{game_id}_"
-                    f"{user_id}"
-                ),
-            )
-        ],
-    )
-    if game["status"] == "active":
         buttons.insert(
-            1,
+            0,
             [
                 InlineKeyboardButton(
-                    "🏁 Завершити гру",
-                    callback_data=(
-                        f"{CIPAGAMES_FINISH_PREFIX}"
-                        f"{source_chat_id}:{game_id}"
+                    "✏️ Редагувати правила",
+                    url=(
+                        f"https://t.me/{bot_username}"
+                        f"?start=gameeditrules_"
+                        f"{source_chat_id}_{game_id}_"
+                        f"{user_id}"
                     ),
                 )
             ],
         )
+        if game["status"] == "active":
+            buttons.insert(
+                1,
+                [
+                    InlineKeyboardButton(
+                        "🏁 Завершити гру",
+                        callback_data=(
+                            f"{CIPAGAMES_FINISH_PREFIX}"
+                            f"{source_chat_id}:{game_id}"
+                        ),
+                    )
+                ],
+            )
     return InlineKeyboardMarkup(buttons)
 
 
