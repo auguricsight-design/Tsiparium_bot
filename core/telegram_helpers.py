@@ -4,7 +4,7 @@ from datetime import datetime
 from telegram.constants import ChatMemberStatus
 from telegram.ext import ContextTypes
 from config import KYIV_TZ
-from telegram_delivery import send_long_message, send_long_message_to_chat
+from core.telegram_delivery import send_long_message, send_long_message_to_chat
 
 
 GROUP_ONLY_MESSAGE = (

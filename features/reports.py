@@ -1,5 +1,5 @@
 import logging
-from telegram_delivery import send_text_to_chat
+from core.telegram_delivery import send_text_to_chat
 from telegram import Update
 from telegram.ext import ContextTypes
 
@@ -10,15 +10,15 @@ from config import (
     MAX_HOURS,
     MAX_REPORTS_PER_DAY,
 )
-from telegram_helpers import (
+from core.telegram_helpers import (
     require_group_chat,
     human_log_time,
     send_long_message,
 )
-from messages_db import (
+from database.messages_db import (
     get_messages_for_period,
 )
-from reports_db import (
+from database.reports_db import (
     get_daily_report_count,
     increment_daily_report_count,
 )

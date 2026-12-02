@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from telegram.ext import ContextTypes
 
 from config import DB_PATH, MESSAGE_RETENTION_DAYS, KYIV_TZ
-from migrations import run_migrations
+from database.migrations import run_migrations
 
 
 

@@ -10,8 +10,8 @@ from telegram.ext import (
     filters,
 )
 
-from logging_config import configure_logging
-from private_state import INFO_SECTION, RULES_EDIT, get_state
+from core.logging_config import configure_logging
+from core.private_state import INFO_SECTION, RULES_EDIT, get_state
 
 from config import (
     TELEGRAM_BOT_TOKEN,
@@ -21,22 +21,22 @@ from config import (
     OPENAI_IMAGE_QUALITY,
     KYIV_TZ,
 )
-from commands import cipahow, ciparules, welcome_new_members
-from cipainfo import cipainfo, cipainfo_callback, cipainfo_add_message
-from telegram_helpers import human_log_time
-from db import (
+from features.commands import cipahow, ciparules, welcome_new_members
+from features.cipainfo import cipainfo, cipainfo_callback, cipainfo_add_message
+from core.telegram_helpers import human_log_time
+from database.db import (
     init_db,
     cleanup_old_data_job,
 )
-from messages_db import save_message
-from reports import zvit
-from game_reminders import game_start_reminder_job
-from daily_cipa import (
+from database.messages_db import save_message
+from features.reports import zvit
+from games.reminders import game_start_reminder_job
+from features.daily_cipa import (
     dailycipa,
     dailycipawhy,
     daily_chicken_image_job,
 )
-from portraits import (
+from features.portraits import (
     portrait,
     lastcipawhy,
 )

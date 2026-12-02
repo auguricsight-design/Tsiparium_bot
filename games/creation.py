@@ -4,13 +4,13 @@ import logging
 from datetime import datetime
 from telegram.error import BadRequest, Forbidden, TelegramError
 from config import MAX_ACTIVE_GAMES, KYIV_TZ
-from game_db import add_game_with_limit, ActiveGameLimitReached
-from private_state import (
+from database.game_db import add_game_with_limit, ActiveGameLimitReached
+from core.private_state import (
     GAME_FORM, GAME_PENDING, FLOW_BUSY_TEXT, get_state, pop_state,
     start_game_form, stage_game_form, has_other_flow,
 )
-from telegram_delivery import send_text_to_chat
-from game_views import (
+from core.telegram_delivery import send_text_to_chat
+from games.views import (
     GAME_FIELDS, GAME_FORM_CONFIRM_CALLBACK, GAME_FORM_CANCEL_CALLBACK,
     GAME_FORM_BACK_PREFIX, _game_form_back_markup, _game_form_confirm_markup,
     _game_creation_preview, _game_creation_announcement, _game_creation_intro,

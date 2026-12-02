@@ -1,5 +1,5 @@
 import logging
-from telegram_delivery import send_text_to_chat, send_photo_to_chat
+from core.telegram_delivery import send_text_to_chat, send_photo_to_chat
 import base64
 import json
 import re
@@ -18,7 +18,7 @@ from config import (
     PORTRAIT_COOLDOWN_DAYS,
     KYIV_TZ,
 )
-from telegram_helpers import (
+from core.telegram_helpers import (
     require_group_chat,
     human_log_time,
     send_long_message,
@@ -26,13 +26,13 @@ from telegram_helpers import (
 
 from datetime import datetime, timedelta
 
-from messages_db import get_messages_by_username
-from visuals_db import (
+from database.messages_db import get_messages_by_username
+from database.visuals_db import (
     save_cipa_portrait_visuals,
     get_latest_cipa_portrait_visuals,
     get_recent_cipa_portrait_cooldown,
 )
-from reports import format_messages_for_ai
+from features.reports import format_messages_for_ai
 
 
 

@@ -5,11 +5,11 @@ import secrets
 import sqlite3
 from telegram.constants import ChatType
 from telegram.error import TelegramError
-from game_db import get_game_by_id, update_game_rules
-from game_permissions import _can_manage_game
-from private_state import RULES_EDIT, FLOW_BUSY_TEXT, get_state, set_state, pop_state, has_other_flow
-from telegram_delivery import send_text_to_chat
-from game_views import (
+from database.game_db import get_game_by_id, update_game_rules
+from games.permissions import _can_manage_game
+from core.private_state import RULES_EDIT, FLOW_BUSY_TEXT, get_state, set_state, pop_state, has_other_flow
+from core.telegram_delivery import send_text_to_chat
+from games.views import (
     RULES_EDIT_PREFIX, _game_details_text, _rules_announcement,
     _rules_preview, _rules_edit_markup, _rules_edit_intro,
 )

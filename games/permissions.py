@@ -1,6 +1,6 @@
 """Shared game authorization rules."""
 
-from telegram_helpers import is_chat_admin
+from core.telegram_helpers import is_chat_admin
 
 
 async def _can_manage_game(

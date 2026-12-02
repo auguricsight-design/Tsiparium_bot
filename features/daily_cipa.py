@@ -1,5 +1,5 @@
 import logging
-from telegram_delivery import send_text_to_chat, send_photo_to_chat
+from core.telegram_delivery import send_text_to_chat, send_photo_to_chat
 import json
 import random
 import re
@@ -12,23 +12,23 @@ from config import (
     OPENAI_MODEL,
     MAX_MESSAGES,
 )
-from illustrations import CIPA_STYLE_INTRO, CIPA_STYLE_END, generate_cipa_style_image
-from telegram_helpers import (
+from services.illustrations import CIPA_STYLE_INTRO, CIPA_STYLE_END, generate_cipa_style_image
+from core.telegram_helpers import (
     require_group_chat,
     human_log_time,
     is_chat_admin,
     send_long_message,
 )
-from messages_db import (
+from database.messages_db import (
     get_messages_for_period,
     get_top_chickens,
     get_active_chat_ids,
 )
-from visuals_db import (
+from database.visuals_db import (
     save_daily_cipa_visuals,
     get_latest_daily_cipa_visuals,
 )
-from reports import format_messages_for_ai
+from features.reports import format_messages_for_ai
 
 
 

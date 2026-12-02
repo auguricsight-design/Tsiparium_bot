@@ -4,12 +4,12 @@ import logging
 import re
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, Forbidden, TelegramError
-from content_db import get_static_content, append_static_content
-from private_state import (
+from database.content_db import get_static_content, append_static_content
+from core.private_state import (
     INFO_SECTION, INFO_NAME, FLOW_BUSY_TEXT, get_state, clear_info,
     start_info, has_other_flow,
 )
-from telegram_delivery import send_long_message
+from core.telegram_delivery import send_long_message
 logger = logging.getLogger(__name__)
 
 

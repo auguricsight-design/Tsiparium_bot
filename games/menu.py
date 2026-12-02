@@ -4,15 +4,15 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ChatType
 from telegram.error import TelegramError
 from config import MAX_ACTIVE_GAMES
-from private_state import SOURCE_CHAT, get_state, set_state
-from game_db import (
+from core.private_state import SOURCE_CHAT, get_state, set_state
+from database.game_db import (
     refresh_game_statuses, mark_game_completed, get_game_by_id,
     get_active_games_count, get_known_chat_ids, get_unfinished_games,
 )
-from telegram_helpers import is_chat_admin
-from game_permissions import _can_manage_game
-from game_rules import _game_rules_edit_callback
-from game_views import (
+from core.telegram_helpers import is_chat_admin
+from games.permissions import _can_manage_game
+from games.rules import _game_rules_edit_callback
+from games.views import (
     CIPAGAMES_MENU_PREFIX, CIPAGAMES_GAME_PREFIX, CIPAGAMES_LIMIT_PREFIX,
     CIPAGAMES_FINISH_PREFIX, CIPAGAMES_ADMIN_LIST_PREFIX, CIPAGAMES_ADMIN_MENU_PREFIX,
     RULES_EDIT_PREFIX, _cipagames_markup, _cipagames_menu_text,

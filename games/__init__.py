@@ -2,13 +2,13 @@
 
 from telegram.constants import ChatType
 from telegram.error import BadRequest, Forbidden, TelegramError
-from content_db import get_static_content
-from cipainfo import send_cipainfo_menu
-from telegram_helpers import send_long_message
-from private_state import SOURCE_CHAT, RULES_EDIT, get_state, set_state
-from game_menu import cipagames, cipagames_callback, cipagamelimit, game_status_refresh_job, send_cipagames_menu
-from game_creation import game_form_callback, start_game_creation, handle_game_creation_message, parse_game_start_date
-from game_rules import start_rules_edit, handle_rules_edit_message
+from database.content_db import get_static_content
+from features.cipainfo import send_cipainfo_menu
+from core.telegram_helpers import send_long_message
+from core.private_state import SOURCE_CHAT, RULES_EDIT, get_state, set_state
+from games.menu import cipagames, cipagames_callback, cipagamelimit, game_status_refresh_job, send_cipagames_menu
+from games.creation import game_form_callback, start_game_creation, handle_game_creation_message, parse_game_start_date
+from games.rules import start_rules_edit, handle_rules_edit_message
 
 
 async def game_private_start(update, context):

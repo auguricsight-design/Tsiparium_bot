@@ -5,7 +5,7 @@ from datetime import datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from config import KYIV_TZ, MAX_ACTIVE_GAMES
-from game_db import parse_game_date
+from database.game_db import parse_game_date
 
 
 CIPAGAMES_MENU_PREFIX = "cipagames:menu:"

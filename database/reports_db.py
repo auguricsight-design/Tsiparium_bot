@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from config import KYIV_TZ
-from db import get_db
+from database.db import get_db
 
 
 def get_today_kyiv():

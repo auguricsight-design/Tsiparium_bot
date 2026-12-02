@@ -4,7 +4,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from config import MAX_MESSAGES, MAX_HOURS
-from db import get_db
+from database.db import get_db
 
 
 def save_message_to_db(
