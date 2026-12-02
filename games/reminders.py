@@ -7,10 +7,10 @@ from itertools import groupby
 from telegram.error import TelegramError
 
 from config import KYIV_TZ
-from game_db import get_pending_start_reminders, claim_game_start_reminders
-from telegram_delivery import send_text_to_chat, send_photo_to_chat
-from game_images import build_game_start_prompt
-from illustrations import generate_cipa_style_image
+from database.game_db import get_pending_start_reminders, claim_game_start_reminders
+from core.telegram_delivery import send_text_to_chat, send_photo_to_chat
+from games.images import build_game_start_prompt
+from services.illustrations import generate_cipa_style_image
 
 
 logger = logging.getLogger(__name__)

@@ -2,7 +2,7 @@
 
 import json
 
-from illustrations import CIPA_STYLE_INTRO, CIPA_STYLE_END
+from services.illustrations import CIPA_STYLE_INTRO, CIPA_STYLE_END
 
 
 def build_game_start_topics(games):

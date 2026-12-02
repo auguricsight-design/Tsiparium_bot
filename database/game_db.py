@@ -1,7 +1,7 @@
 from config import KYIV_TZ, MAX_ACTIVE_GAMES
 from datetime import datetime, timezone
 
-from db import get_db
+from database.db import get_db
 
 
 class ActiveGameLimitReached(Exception):

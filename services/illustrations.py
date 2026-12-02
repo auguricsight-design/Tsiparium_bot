@@ -8,7 +8,7 @@ from io import BytesIO
 from config import (
     client, OPENAI_IMAGE_MODEL, OPENAI_IMAGE_SIZE, OPENAI_IMAGE_QUALITY,
 )
-from telegram_helpers import human_log_time
+from core.telegram_helpers import human_log_time
 
 
 logger = logging.getLogger(__name__)

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from db import get_db
+from database.db import get_db
 
 
 def get_static_content(key):

@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from config import PORTRAIT_COOLDOWN_DAYS
-from db import get_db
+from database.db import get_db
 
 
 def save_daily_cipa_visuals(chat_id, visual_prompt, elements):

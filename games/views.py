@@ -5,7 +5,7 @@ from datetime import datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from config import KYIV_TZ, MAX_ACTIVE_GAMES
-from game_db import parse_game_date
+from database.game_db import parse_game_date
 
 
 CIPAGAMES_MENU_PREFIX = "cipagames:menu:"
@@ -43,10 +43,16 @@ def _game_form_back_markup(field_index):
     return InlineKeyboardMarkup([buttons])
 
 
+def _game_details_url(bot_username, source_chat_id, game_id):
+    return f"https://t.me/{bot_username}?start=gameview_{source_chat_id}_{game_id}"
+
+
 def _cipagames_markup(
     games_list,
     source_chat_id,
     bot_username,
+    *,
+    private=False,
 ):
     rows = []
 
@@ -56,15 +62,17 @@ def _cipagames_markup(
         if len(label) > 52:
             label = label[:49] + "..."
 
-        rows.append([
-            InlineKeyboardButton(
+        if private:
+            button = InlineKeyboardButton(
                 label,
-                callback_data=(
-                    f"{CIPAGAMES_GAME_PREFIX}"
-                    f"{source_chat_id}:{game['id']}"
-                ),
+                callback_data=f"{CIPAGAMES_GAME_PREFIX}{source_chat_id}:{game['id']}",
             )
-        ])
+        else:
+            button = InlineKeyboardButton(
+                label,
+                url=_game_details_url(bot_username, source_chat_id, game["id"]),
+            )
+        rows.append([button])
 
     rows.append([
         InlineKeyboardButton(

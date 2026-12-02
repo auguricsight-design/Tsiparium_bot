@@ -2,11 +2,11 @@
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, Forbidden, TelegramError
-from content_db import get_static_content
-from telegram_helpers import is_chat_admin, is_private_chat, require_group_chat, human_log_time, GROUP_ONLY_MESSAGE
-from telegram_delivery import send_long_message, send_long_message_to_chat
+from database.content_db import get_static_content
+from core.telegram_helpers import is_chat_admin, is_private_chat, require_group_chat, human_log_time, GROUP_ONLY_MESSAGE
+from core.telegram_delivery import send_long_message, send_long_message_to_chat
 # Keep old imports working while callers use the dedicated modules.
-from cipainfo import cipainfo, cipainfo_callback, cipainfo_add_message, send_cipainfo_menu
+from features.cipainfo import cipainfo, cipainfo_callback, cipainfo_add_message, send_cipainfo_menu
 
 
 async def cipahow(
