@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from telegram.error import BadRequest, Forbidden, TelegramError
 from config import MAX_ACTIVE_GAMES, KYIV_TZ
-from game_db import get_active_games_count, add_game_with_limit, ActiveGameLimitReached
+from game_db import add_game_with_limit, ActiveGameLimitReached
 from private_state import (
     GAME_FORM, GAME_PENDING, FLOW_BUSY_TEXT, get_state, pop_state,
     start_game_form, stage_game_form, has_other_flow,
@@ -65,18 +65,6 @@ async def start_game_creation(message, user, context, payload):
         await message.reply_text(
             "Не вдалося підтвердити, що ти є в цьому чаті. "
             "Спробуй ще раз через /cipagames у групі."
-        )
-        return
-
-    active_count = get_active_games_count(
-        chat_id
-    )
-
-    if active_count >= MAX_ACTIVE_GAMES:
-        await message.reply_text(
-            "🎮 Поки ти йшла до курятника, місця закінчилися 😅\n\n"
-            f"Зараз активних ігор: {active_count}/{MAX_ACTIVE_GAMES}. "
-            "Спочатку потрібно завершити одну з активних ігор через /cipagames."
         )
         return
 
@@ -297,9 +285,9 @@ async def game_form_callback(update, context):
         pop_state(context, GAME_PENDING)
         await query.edit_message_text(
             "🐔 Усі щаблі насісту зайняті :(\n\n"
-            "Поки ти заповнювала форму, активних ігор "
-            f"стало {exc.active_count}/{MAX_ACTIVE_GAMES}. "
-            "Цю гру не активовано й не додано."
+            f"На {exc.check_date:%d.%m.%Y} вже заплановано "
+            f"{exc.active_count}/{MAX_ACTIVE_GAMES} активних ігор. "
+            "Обери іншу дату старту. Цю гру не додано."
         )
         return
     except Exception:

@@ -5,10 +5,12 @@ from db import get_db
 
 
 class ActiveGameLimitReached(Exception):
-    def __init__(self, active_count):
+    def __init__(self, active_count, check_date):
         self.active_count = active_count
+        self.check_date = check_date
         super().__init__(
-            f"Active game limit reached: {active_count}/{MAX_ACTIVE_GAMES}"
+            f"Active game limit reached on {check_date}: "
+            f"{active_count}/{MAX_ACTIVE_GAMES}"
         )
 
 
@@ -126,6 +128,41 @@ def refresh_game_statuses(chat_id=None):
         db.commit()
 
 
+def _count_games_at_start(rows, check_date, today):
+    """Forecast occupancy on a Kyiv calendar day.
+
+    End dates are inclusive. Games already overdue but still active,
+    or active games without a valid end date, retain their slot.
+    Completed games never occupy a slot.
+    """
+    count = 0
+    for game in rows:
+        if game["status"] not in ("active", "pending"):
+            continue
+
+        start = parse_game_date(game["start_at"])
+        finish = parse_game_date(game["finish_at"])
+
+        # Unknown start dates on pending legacy rows cannot be forecast.
+        if start is None and game["status"] == "pending":
+            continue
+        if start is not None and start > check_date:
+            continue
+
+        # A game already overdue today has no reliable future release date.
+        # An unfinished game with today's or a future planned finish is
+        # projected to release its slot on the day after that finish.
+        if (
+            finish is not None
+            and finish < check_date
+            and not (game["status"] == "active" and finish < today)
+        ):
+            continue
+
+        count += 1
+    return count
+
+
 def add_game_with_limit(
     chat_id,
     name,
@@ -137,18 +174,19 @@ def add_game_with_limit(
     prizes,
     hashtag,
 ):
-    """Create a game and atomically enforce the active-game limit.
+    """Create a game if a slot is projected to be free at its start.
 
-    If the start date is today or in the past, the game is created
-    as active only when the chat has a free active slot. Future
-    games are created as pending and do not consume an active slot.
+    Future pending games reserve a slot on their scheduled start date.
+    For a game starting today or in the past, check today's occupancy.
     """
     created_at = datetime.now(timezone.utc).isoformat()
     now = datetime.now(KYIV_TZ)
     parsed_start = parse_game_date(start_at)
     if not parsed_start:
         raise ValueError("Invalid start_at date")
-    status = _status_from_start(parsed_start, now.date())
+    today = now.date()
+    status = _status_from_start(parsed_start, today)
+    check_date = max(parsed_start, today)
 
     with get_db() as db:
         # Serialize the refresh/count/insert sequence to avoid two
@@ -160,24 +198,21 @@ def add_game_with_limit(
             now=now,
         )
 
-        active_count = db.execute(
+        rows = db.execute(
             """
-            SELECT COUNT(*) AS count
+            SELECT start_at, finish_at, status
             FROM games
             WHERE chat_id = ?
-              AND status = 'active'
+              AND status IN ('active', 'pending')
             """,
             (chat_id,),
-        ).fetchone()["count"]
+        ).fetchall()
 
-        if (
-            status == "active"
-            and active_count >= MAX_ACTIVE_GAMES
-        ):
+        active_count = _count_games_at_start(rows, check_date, today)
+
+        if active_count >= MAX_ACTIVE_GAMES:
             db.rollback()
-            raise ActiveGameLimitReached(
-                int(active_count)
-            )
+            raise ActiveGameLimitReached(active_count, check_date)
 
         cursor = db.execute(
             """

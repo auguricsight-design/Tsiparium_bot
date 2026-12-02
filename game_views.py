@@ -76,16 +76,15 @@ def _cipagames_markup(
         )
     ])
 
-    if sum(game['status'] == 'active' for game in games_list) < MAX_ACTIVE_GAMES:
-        rows.append([
-            InlineKeyboardButton(
-                "➕ Додати гру",
-                url=(
-                    f"https://t.me/{bot_username}"
-                    f"?start=gameadd_{source_chat_id}"
-                ),
-            )
-        ])
+    rows.append([
+        InlineKeyboardButton(
+            "➕ Додати гру",
+            url=(
+                f"https://t.me/{bot_username}"
+                f"?start=gameadd_{source_chat_id}"
+            ),
+        )
+    ])
 
     return InlineKeyboardMarkup(rows)
 
