@@ -377,7 +377,7 @@ def get_pending_start_reminders(start_date):
     with get_db() as db:
         rows = db.execute(
             """
-            SELECT id, chat_id, name, start_at
+            SELECT id, chat_id, name, start_at, rules, hashtag, prizes
             FROM games
             WHERE status = 'pending'
               AND chat_id < 0

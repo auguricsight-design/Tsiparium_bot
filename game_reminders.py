@@ -8,7 +8,9 @@ from telegram.error import TelegramError
 
 from config import KYIV_TZ
 from game_db import get_pending_start_reminders, claim_game_start_reminders
-from telegram_delivery import send_text_to_chat
+from telegram_delivery import send_text_to_chat, send_photo_to_chat
+from game_images import build_game_start_prompt
+from illustrations import generate_cipa_style_image
 
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,57 @@ def format_start_reminder(games):
     )
 
 
+async def send_game_start_announcement(context, chat_id, games):
+    caption = format_start_reminder(games)
+    game_ids = [game["id"] for game in games]
+
+    # Telegram photo captions are limited to 1024 characters. Do not
+    # truncate game names or split the normal single announcement.
+    if len(caption.encode("utf-16-le")) // 2 > 1024:
+        logger.warning(
+            "GAME START TEXT FALLBACK | caption too long | chat_id=%s | game_ids=%s",
+            chat_id, game_ids,
+        )
+        await send_text_to_chat(context.bot, chat_id, caption)
+        return "text"
+
+    try:
+        prompt = build_game_start_prompt(games)
+        logger.info(
+            "GAME START IMAGE PROMPT | chat_id=%s | game_ids=%s | prompt=%s",
+            chat_id, game_ids, prompt,
+        )
+        image_file = await generate_cipa_style_image(
+            prompt,
+            filename="ciparium_game_start.png",
+            log_label="Game start",
+            log=logger,
+        )
+        logger.info(
+            "GAME START IMAGE GENERATED | chat_id=%s | game_ids=%s",
+            chat_id, game_ids,
+        )
+    except Exception:
+        logger.exception(
+            "GAME START IMAGE GENERATION ERROR | chat_id=%s | game_ids=%s",
+            chat_id, game_ids,
+        )
+        logger.info(
+            "GAME START TEXT FALLBACK | chat_id=%s | game_ids=%s",
+            chat_id, game_ids,
+        )
+        await send_text_to_chat(context.bot, chat_id, caption)
+        return "text"
+
+    # Keep delivery outside the generation try block: an uncertain photo
+    # send must not trigger a second, potentially duplicate announcement.
+    with image_file:
+        await send_photo_to_chat(
+            context.bot, chat_id, photo=image_file, caption=caption,
+        )
+    return "photo"
+
+
 async def game_start_reminder_job(context):
     start_date = datetime.now(KYIV_TZ).date() + timedelta(days=7)
     games = get_pending_start_reminders(start_date)
@@ -42,8 +95,8 @@ async def game_start_reminder_job(context):
 
         try:
             # One announcement per group, without a reply target or topic ID.
-            await send_text_to_chat(
-                context.bot, chat_id, format_start_reminder(claimed)
+            delivery = await send_game_start_announcement(
+                context, chat_id, claimed
             )
         except TelegramError:
             # Do not repeat uncertain sends: Telegram may have accepted them.
@@ -55,8 +108,9 @@ async def game_start_reminder_job(context):
             continue
 
         logger.info(
-            "GAME START REMINDER SENT | chat_id=%s | game_ids=%s | start_date=%s",
+            "GAME START REMINDER SENT | chat_id=%s | game_ids=%s | start_date=%s | delivery=%s",
             chat_id,
             game_ids,
             start_date,
+            delivery,
         )

@@ -1,12 +1,8 @@
-import asyncio
 import logging
 from telegram_delivery import send_text_to_chat, send_photo_to_chat
-import base64
 import json
 import random
 import re
-
-from io import BytesIO
 
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -14,11 +10,9 @@ from telegram.ext import ContextTypes
 from config import (
     client,
     OPENAI_MODEL,
-    OPENAI_IMAGE_MODEL,
-    OPENAI_IMAGE_SIZE,
-    OPENAI_IMAGE_QUALITY,
     MAX_MESSAGES,
 )
+from illustrations import CIPA_STYLE_INTRO, CIPA_STYLE_END, generate_cipa_style_image
 from telegram_helpers import (
     require_group_chat,
     human_log_time,
@@ -247,62 +241,24 @@ async def generate_daily_chicken_image(
     )
 
     final_prompt = (
-        "Створи цілісну ілюстрацію у стилі кольорового скетчу. "
-        "У центрі композиції обов'язково має бути виразна симпатична курка — "
+        CIPA_STYLE_INTRO
+        + "У центрі композиції обов'язково має бути виразна симпатична курка — "
         "це головний персонаж і найбільш помітний об'єкт сцени. "
         "Поруч із нею обов'язково намалюй маленького милого привида "
         "як постійного другорядного персонажа. "
         "Курка і привид мають бути оточені предметами та невеликими сценками, "
         "що відображають теми розмов у чаті за останні 24 години. "
-        "Усі елементи повинні утворювати одну природну сцену, а не колаж. "
-        "Не додавай текст у зображення.\n\n"
-        f"{visual_prompt}"
+        + CIPA_STYLE_END
+        + f"\n\n{visual_prompt}"
     )
 
-    max_attempts = 3
-    retry_delays = (60, 300)
-    result = None
-
-    for attempt in range(1, max_attempts + 1):
-        try:
-            result = await client.images.generate(
-                model=OPENAI_IMAGE_MODEL,
-                prompt=final_prompt,
-                size=OPENAI_IMAGE_SIZE,
-                quality=OPENAI_IMAGE_QUALITY,
-            )
-            break
-
-        except Exception:
-            logger.exception(
-                "[%s] Daily Cipa image generation failed | "
-                "attempt=%s/%s",
-                human_log_time(),
-                attempt,
-                max_attempts,
-            )
-
-            if attempt >= max_attempts:
-                raise
-
-            await asyncio.sleep(
-                retry_delays[attempt - 1]
-            )
-
-    image_base64 = (
-        result.data[0].b64_json
+    image_file = await generate_cipa_style_image(
+        final_prompt,
+        filename="ciparium_daily_chicken.png",
+        retry_delays=(60, 300),
+        log_label="Daily Cipa",
+        log=logger,
     )
-    image_bytes = base64.b64decode(
-        image_base64
-    )
-
-    image_file = BytesIO(
-        image_bytes
-    )
-    image_file.name = (
-        "ciparium_daily_chicken.png"
-    )
-    image_file.seek(0)
 
     return (
         image_file,

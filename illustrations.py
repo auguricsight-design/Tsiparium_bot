@@ -1,0 +1,58 @@
+"""Shared image-generation and visual style for Cipa illustrations."""
+
+import asyncio
+import base64
+import logging
+from io import BytesIO
+
+from config import (
+    client, OPENAI_IMAGE_MODEL, OPENAI_IMAGE_SIZE, OPENAI_IMAGE_QUALITY,
+)
+from telegram_helpers import human_log_time
+
+
+logger = logging.getLogger(__name__)
+
+CIPA_STYLE_INTRO = "Створи цілісну ілюстрацію у стилі кольорового скетчу. "
+CIPA_STYLE_END = (
+    "Усі елементи повинні утворювати одну природну сцену, а не колаж. "
+    "Не додавай текст у зображення."
+)
+
+
+async def generate_cipa_style_image(
+    prompt, *, filename, retry_delays=(), log_label="Cipa", log=None,
+):
+    """Return a named, rewound image stream; propagate generation errors.
+
+    Retry delays are caller-specific, so Daily Cipa keeps its existing
+    retry behavior while scheduled game announcements can fall back promptly.
+    """
+    log = log if log is not None else logger
+    max_attempts = len(retry_delays) + 1
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = await client.images.generate(
+                model=OPENAI_IMAGE_MODEL,
+                prompt=prompt,
+                size=OPENAI_IMAGE_SIZE,
+                quality=OPENAI_IMAGE_QUALITY,
+            )
+            break
+        except Exception:
+            log.exception(
+                "[%s] %s image generation failed | attempt=%s/%s",
+                human_log_time(), log_label, attempt, max_attempts,
+            )
+            if attempt >= max_attempts:
+                raise
+            await asyncio.sleep(retry_delays[attempt - 1])
+
+    image_bytes = base64.b64decode(result.data[0].b64_json, validate=True)
+    if not image_bytes:
+        raise ValueError(f"{log_label} image is empty")
+
+    image_file = BytesIO(image_bytes)
+    image_file.name = filename
+    image_file.seek(0)
+    return image_file
