@@ -18,12 +18,12 @@ KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 OPENAI_MODEL = os.getenv(
     "OPENAI_MODEL",
-    "gpt-5-mini",
+    "auto",
 ).strip()
 
 OPENAI_IMAGE_MODEL = os.getenv(
     "OPENAI_IMAGE_MODEL",
-    "gpt-image-2",
+    "auto",
 ).strip()
 
 OPENAI_IMAGE_SIZE = os.getenv(

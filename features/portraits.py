@@ -1,20 +1,14 @@
+from services.illustrations import generate_cipa_style_image
+from services.model_selection import create_text_response
 import logging
 from core.telegram_delivery import send_text_to_chat, send_photo_to_chat
-import base64
 import json
 import re
-
-from io import BytesIO
 
 from telegram import Update
 from telegram.ext import ContextTypes
 
 from config import (
-    client,
-    OPENAI_MODEL,
-    OPENAI_IMAGE_MODEL,
-    OPENAI_IMAGE_SIZE,
-    OPENAI_IMAGE_QUALITY,
     PORTRAIT_COOLDOWN_DAYS,
     KYIV_TZ,
 )
@@ -108,8 +102,7 @@ async def build_cipa_portrait_prompt(
 - саму курочку не включай як окремий елемент, якщо кури не були темою повідомлень.
 """
 
-    response = await client.responses.create(
-        model=OPENAI_MODEL,
+    response = await create_text_response(
         input=(
             instructions
             + "\n\n"
@@ -235,27 +228,12 @@ async def generate_cipa_portrait(
         f"{visual_prompt}"
     )
 
-    result = await client.images.generate(
-        model=OPENAI_IMAGE_MODEL,
-        prompt=final_prompt,
-        size=OPENAI_IMAGE_SIZE,
-        quality=OPENAI_IMAGE_QUALITY,
+    image_file = await generate_cipa_style_image(
+        final_prompt,
+        filename="cipa_portrait.png",
+        log_label="Cipa Portrait",
+        log=logger,
     )
-
-    image_base64 = (
-        result.data[0].b64_json
-    )
-    image_bytes = base64.b64decode(
-        image_base64
-    )
-
-    image_file = BytesIO(
-        image_bytes
-    )
-    image_file.name = (
-        "cipa_portrait.png"
-    )
-    image_file.seek(0)
 
     return (
         image_file,

@@ -1,11 +1,10 @@
+from services.model_selection import create_text_response
 import logging
 from core.telegram_delivery import send_text_to_chat
 from telegram import Update
 from telegram.ext import ContextTypes
 
 from config import (
-    client,
-    OPENAI_MODEL,
     MAX_MESSAGES,
     MAX_HOURS,
     MAX_REPORTS_PER_DAY,
@@ -153,8 +152,7 @@ async def create_ai_summary(
 
     instructions = SHORT_PROMPT
 
-    response = await client.responses.create(
-        model=OPENAI_MODEL,
+    response = await create_text_response(
         input=(
             instructions
             + "\n\nІСТОРІЯ ЧАТУ:\n\n"

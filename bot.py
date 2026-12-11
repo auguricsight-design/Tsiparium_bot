@@ -110,7 +110,7 @@ def main():
     )
     logger.info(
         f"[{human_log_time()}] "
-        f"Image model: {OPENAI_IMAGE_MODEL}"
+        f"Image model preference: {OPENAI_IMAGE_MODEL or 'auto'}"
     )
     logger.info(
         f"[{human_log_time()}] "
