@@ -6,9 +6,10 @@ import logging
 from io import BytesIO
 
 from config import (
-    client, OPENAI_IMAGE_MODEL, OPENAI_IMAGE_SIZE, OPENAI_IMAGE_QUALITY,
+    OPENAI_IMAGE_SIZE, OPENAI_IMAGE_QUALITY,
 )
 from core.telegram_helpers import human_log_time
+from services.model_selection import generate_image_response, ModelSelectionError
 
 
 logger = logging.getLogger(__name__)
@@ -32,13 +33,14 @@ async def generate_cipa_style_image(
     max_attempts = len(retry_delays) + 1
     for attempt in range(1, max_attempts + 1):
         try:
-            result = await client.images.generate(
-                model=OPENAI_IMAGE_MODEL,
+            result = await generate_image_response(
                 prompt=prompt,
                 size=OPENAI_IMAGE_SIZE,
                 quality=OPENAI_IMAGE_QUALITY,
             )
             break
+        except ModelSelectionError:
+            raise
         except Exception:
             log.exception(
                 "[%s] %s image generation failed | attempt=%s/%s",

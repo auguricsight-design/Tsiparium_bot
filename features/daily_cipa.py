@@ -1,3 +1,4 @@
+from services.model_selection import create_text_response
 import logging
 from core.telegram_delivery import send_text_to_chat, send_photo_to_chat
 import json
@@ -8,8 +9,6 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from config import (
-    client,
-    OPENAI_MODEL,
     MAX_MESSAGES,
 )
 from services.illustrations import CIPA_STYLE_INTRO, CIPA_STYLE_END, generate_cipa_style_image
@@ -121,8 +120,7 @@ Telegram-чату за останні 24 години.
 - не включай саму курку, якщо курка не була темою чату.
 """
 
-    response = await client.responses.create(
-        model=OPENAI_MODEL,
+    response = await create_text_response(
         input=(
             instructions
             + "\n\nІСТОРІЯ ЧАТУ:\n\n"
