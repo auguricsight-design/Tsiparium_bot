@@ -44,7 +44,7 @@ def _date_label(value):
     return date.strftime("%d.%m.%Y") if date else str(value or "не вказано")
 
 
-def _edit_menu(game, chat_id, game_id, username, user_id):
+def _edit_menu(chat_id, game_id, username, user_id):
     rows = [
         [InlineKeyboardButton(
             "📜 Редагувати правила",
@@ -52,8 +52,6 @@ def _edit_menu(game, chat_id, game_id, username, user_id):
         )],
         [_button("📅 Редагувати дати", f"dates:{chat_id}:{game_id}")],
     ]
-    if game["status"] == "pending":
-        rows.append([_button("❌ Скасувати заплановану гру", f"cancelgame:{chat_id}:{game_id}")])
     rows.extend(_details_markup(chat_id, game_id).inline_keyboard)
     return InlineKeyboardMarkup(rows)
 
@@ -76,6 +74,15 @@ def _flow_markup(state, *, confirm=False, keep=False):
         rows.append([_button("✅ Підтвердити", f"confirm:{token}")])
     rows.append([_button("❌ Відмінити", f"discard:{token}")])
     return InlineKeyboardMarkup(rows)
+
+
+def _cancel_markup(token, *, final=False):
+    label = "Так, остаточно скасувати гру" if final else "Так, продовжити"
+    action = "cancel_final" if final else "cancel_next"
+    return InlineKeyboardMarkup([
+        [_button(label, f"{action}:{token}")],
+        [_button("Ні, залишити гру", f"discard:{token}")],
+    ])
 
 
 def _changes_text(state):
@@ -175,6 +182,13 @@ async def _confirm(query, user, context, state):
 
     chat_id, game_id = state["chat_id"], state["game_id"]
     cancelling = state["action"] == "cancelgame"
+    if cancelling and (
+        state["step"] != 2 or game["status"] != "pending"
+        or any(game[field] != state["previous"][field] for field in FIELDS)
+    ):
+        pop_state(context, DATES_EDIT)
+        await query.answer("🐔 Гра або її дати вже змінилися. Відкрий гру ще раз.", show_alert=True)
+        return
     await query.answer()
     try:
         if cancelling:
@@ -269,7 +283,7 @@ async def game_edit_callback(update, context):
             await send_text_to_chat(
                 context.bot, query.message.chat_id,
                 f"✏️ Редагування гри «{game['name']}»",
-                reply_markup=_edit_menu(game, chat_id, game_id, bot_info.username, user.id),
+                reply_markup=_edit_menu(chat_id, game_id, bot_info.username, user.id),
             )
             return
 
@@ -277,13 +291,13 @@ async def game_edit_callback(update, context):
         state = {
             "action": action, "chat_id": chat_id, "game_id": game_id, "name": game["name"],
             "previous": previous, "values": dict(previous),
-            "step": 2 if action == "cancelgame" else 0, "token": secrets.token_hex(8),
+            "step": 1 if action == "cancelgame" else 0, "token": secrets.token_hex(8),
         }
         if action == "cancelgame":
             await send_text_to_chat(
                 context.bot, query.message.chat_id,
-                f"❌ Скасувати заплановану гру «{game['name']}»?",
-                reply_markup=_flow_markup(state, confirm=True),
+                f"⚠️ Підтвердження 1/2\n\nСкасувати заплановану гру «{game['name']}»?",
+                reply_markup=_cancel_markup(state["token"]),
             )
         else:
             await query.message.reply_text(_prompt(state), reply_markup=_flow_markup(state, keep=True))
@@ -299,12 +313,40 @@ async def game_edit_callback(update, context):
         pop_state(context, DATES_EDIT)
         await query.answer()
         await query.edit_message_text(
-            "❌ Зміни відмінено.",
+            "🐔 Гру залишено без змін." if state["action"] == "cancelgame" else "❌ Зміни відмінено.",
             reply_markup=_details_markup(state["chat_id"], state["game_id"]),
         )
         return
 
-    if action == "confirm" and state["step"] == 2:
+    if action == "cancel_next" and state["action"] == "cancelgame" and state["step"] == 1:
+        game = await _authorized_game(state, user, context)
+        if (
+            not game or game["status"] != "pending"
+            or any(game[field] != state["previous"][field] for field in FIELDS)
+        ):
+            pop_state(context, DATES_EDIT)
+            await query.answer("🐔 Гра недоступна або вже змінилася. Відкрий гру ще раз.", show_alert=True)
+            return
+
+        await query.answer()
+        # Issue a new token only after the second confirmation screen is sent.
+        # A replay of the first confirmation can never commit cancellation.
+        token = secrets.token_hex(8)
+        await send_text_to_chat(
+            context.bot, query.message.chat_id,
+            f"⚠️ Підтвердження 2/2\n\nТочно скасувати гру «{game['name']}»?\n"
+            "Гра зникне з меню ігор, а в загальному чаті з'явиться повідомлення про скасування.",
+            reply_markup=_cancel_markup(token, final=True),
+        )
+        state["step"] = 2
+        state["token"] = token
+        return
+
+    if action == "cancel_final" and state["action"] == "cancelgame" and state["step"] == 2:
+        await _confirm(query, user, context, state)
+        return
+
+    if action == "confirm" and state["action"] == "dates" and state["step"] == 2:
         await _confirm(query, user, context, state)
         return
 

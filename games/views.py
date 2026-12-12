@@ -277,7 +277,14 @@ def _game_detail_markup(game, source_chat_id, game_id, can_manage=False):
                 callback_data=f"{GAME_EDIT_PREFIX}menu:{source_chat_id}:{game_id}",
             )
         ])
-        if game["status"] == "active":
+        if game["status"] == "pending":
+            buttons.insert(1, [
+                InlineKeyboardButton(
+                    "❌ Скасувати заплановану гру",
+                    callback_data=f"{GAME_EDIT_PREFIX}cancelgame:{source_chat_id}:{game_id}",
+                )
+            ])
+        elif game["status"] == "active":
             buttons.insert(1, [
                 InlineKeyboardButton(
                     "🏁 Завершити гру",
