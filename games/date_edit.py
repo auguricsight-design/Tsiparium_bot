@@ -1,4 +1,4 @@
-"""Private game editing menu, date changes and planned game cancellation."""
+"""Private game editing menu, name/date changes and planned game cancellation."""
 
 import logging
 import secrets
@@ -16,7 +16,7 @@ from core.private_state import (
 from core.telegram_delivery import send_text_to_chat
 from database.game_db import (
     ActiveGameLimitReached, cancel_pending_game, get_game_by_id,
-    parse_game_date, update_game_dates,
+    parse_game_date, update_game_dates, update_game_name,
 )
 from games.permissions import _can_manage_game
 from games.views import GAME_EDIT_PREFIX, CIPAGAMES_GAME_PREFIX, _game_back_markup
@@ -25,6 +25,7 @@ from games.views import GAME_EDIT_PREFIX, CIPAGAMES_GAME_PREFIX, _game_back_mark
 logger = logging.getLogger(__name__)
 FIELDS = ("start_at", "finish_at")
 LABELS = {"start_at": "старту", "finish_at": "фінішу"}
+MAX_GAME_NAME_LENGTH = 100
 
 
 def _button(label, action):
@@ -46,6 +47,7 @@ def _date_label(value):
 
 def _edit_menu(chat_id, game_id, username, user_id):
     rows = [
+        [_button("✏️ Редагувати назву", f"name:{chat_id}:{game_id}")],
         [InlineKeyboardButton(
             "📜 Редагувати правила",
             url=f"https://t.me/{username}?start=gameeditrules_{chat_id}_{game_id}_{user_id}",
@@ -157,12 +159,36 @@ async def _advance(message, context, state, value):
 
 
 async def handle_date_edit_message(update, context, message, state):
-    if state["action"] != "dates" or state["step"] >= 2:
+    if state["action"] not in ("dates", "name") or state["step"] >= 2:
         await message.reply_text("🐔 Підтвердь або відміни зміни в попередньому повідомленні.")
         return
     if not await _authorized_game(state, update.effective_user, context):
         pop_state(context, DATES_EDIT)
         await message.reply_text("🐔 Гра недоступна або ти більше не маєш права її редагувати.")
+        return
+
+    if state["action"] == "name":
+        value = (message.text or "").strip()
+        if not value or len(value.splitlines()) != 1:
+            await message.reply_text("🐔 Вкажи непорожню назву гри одним рядком.")
+            return
+        if len(value.encode("utf-16-le")) // 2 > MAX_GAME_NAME_LENGTH:
+            await message.reply_text(
+                f"🐔 Назва задовга. Використай не більше {MAX_GAME_NAME_LENGTH} символів."
+            )
+            return
+        if value == state["name"]:
+            await message.reply_text("🐔 Назва не змінилася. Вкажи нову назву або відміни редагування.")
+            return
+
+        token = secrets.token_hex(8)
+        preview_state = dict(state, new_name=value, step=2, token=token)
+        await send_text_to_chat(
+            context.bot, message.chat_id,
+            f"✏️ Перевір зміну назви гри:\n\n«{state['name']}» → «{value}»",
+            reply_markup=_flow_markup(preview_state, confirm=True),
+        )
+        state.update(preview_state)
         return
 
     try:
@@ -182,6 +208,7 @@ async def _confirm(query, user, context, state):
 
     chat_id, game_id = state["chat_id"], state["game_id"]
     cancelling = state["action"] == "cancelgame"
+    renaming = state["action"] == "name"
     if cancelling and (
         state["step"] != 2 or game["status"] != "pending"
         or any(game[field] != state["previous"][field] for field in FIELDS)
@@ -195,6 +222,8 @@ async def _confirm(query, user, context, state):
             updated = cancel_pending_game(
                 chat_id, game_id, state["previous"]["start_at"], state["previous"]["finish_at"],
             )
+        elif renaming:
+            updated = update_game_name(chat_id, game_id, state["new_name"], state["name"])
         else:
             updated = update_game_dates(
                 chat_id, game_id, state["values"]["start_at"], state["values"]["finish_at"],
@@ -228,16 +257,24 @@ async def _confirm(query, user, context, state):
     markup = _game_back_markup(chat_id) if cancelling else _details_markup(chat_id, game_id)
     if not updated:
         await query.edit_message_text(
-            "🐔 Гра або її дати вже змінилися. Відкрий гру ще раз.",
+            "🐔 Гра або її назва вже змінилися. Відкрий гру ще раз."
+            if renaming else "🐔 Гра або її дати вже змінилися. Відкрий гру ще раз.",
             reply_markup=markup,
         )
         return
 
-    announcement = (
-        f"Увага, ціпи! В нас зміни\n\nЗаплановану гру «{game['name']}» скасовано."
-        if cancelling else _announcement(game, state)
-    )
-    success = "✅ Гру скасовано." if cancelling else "✅ Дати гри оновлено."
+    if renaming:
+        announcement = (
+            f"Увага, ціпи! В нас зміни\n\n"
+            f"Назва гри: «{state['name']}» → «{state['new_name']}»."
+        )
+        success = "✅ Назву гри оновлено."
+    else:
+        announcement = (
+            f"Увага, ціпи! В нас зміни\n\nЗаплановану гру «{game['name']}» скасовано."
+            if cancelling else _announcement(game, state)
+        )
+        success = "✅ Гру скасовано." if cancelling else "✅ Дати гри оновлено."
     try:
         await send_text_to_chat(context.bot, chat_id, announcement)
     except TelegramError:
@@ -260,7 +297,7 @@ async def game_edit_callback(update, context):
     parts = raw.split(":")
     action = parts[0]
 
-    if action in ("menu", "dates", "cancelgame") and len(parts) == 3:
+    if action in ("menu", "name", "dates", "cancelgame") and len(parts) == 3:
         try:
             chat_id, game_id = int(parts[1]), int(parts[2])
         except ValueError:
@@ -298,6 +335,12 @@ async def game_edit_callback(update, context):
                 context.bot, query.message.chat_id,
                 f"⚠️ Підтвердження 1/2\n\nСкасувати заплановану гру «{game['name']}»?",
                 reply_markup=_cancel_markup(state["token"]),
+            )
+        elif action == "name":
+            await send_text_to_chat(
+                context.bot, query.message.chat_id,
+                f"✏️ Поточна назва гри: «{game['name']}».\n\nВкажи нову назву гри.",
+                reply_markup=_flow_markup(state),
             )
         else:
             await query.message.reply_text(_prompt(state), reply_markup=_flow_markup(state, keep=True))
@@ -346,7 +389,7 @@ async def game_edit_callback(update, context):
         await _confirm(query, user, context, state)
         return
 
-    if action == "confirm" and state["action"] == "dates" and state["step"] == 2:
+    if action == "confirm" and state["action"] in ("dates", "name") and state["step"] == 2:
         await _confirm(query, user, context, state)
         return
 

@@ -413,6 +413,23 @@ def cancel_pending_game(chat_id, game_id, previous_start, previous_finish):
         return cursor.rowcount == 1
 
 
+def update_game_name(chat_id, game_id, name, previous_name):
+    """Rename an unfinished game only if its previous name still matches."""
+    with get_db() as db:
+        cursor = db.execute(
+            """
+            UPDATE games
+            SET name = ?
+            WHERE chat_id = ?
+              AND id = ?
+              AND status IN ('active', 'pending')
+              AND name = ?
+            """,
+            (name, chat_id, game_id, previous_name),
+        )
+        return cursor.rowcount == 1
+
+
 def update_game_rules(chat_id, game_id, rules, previous_rules):
     with get_db() as db:
         cursor = db.execute(
