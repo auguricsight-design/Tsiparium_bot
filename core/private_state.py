@@ -4,6 +4,7 @@ SOURCE_CHAT = "cipagames_source_chat_id"
 GAME_FORM = "game_form"
 GAME_PENDING = "game_form_pending"
 RULES_EDIT = "game_rules_edit"
+DATES_EDIT = "game_dates_edit"
 INFO_SECTION = "cipainfo_add_section"
 INFO_NAME = "cipainfo_add_section_name"
 
@@ -45,6 +46,6 @@ def stage_game_form(context, pending):
 def has_other_flow(context, allowed=()):
     return any(
         get_state(context, key)
-        for key in (GAME_FORM, GAME_PENDING, RULES_EDIT, INFO_SECTION)
+        for key in (GAME_FORM, GAME_PENDING, RULES_EDIT, DATES_EDIT, INFO_SECTION)
         if key not in allowed
     )

@@ -18,6 +18,7 @@ GAME_FORM_CONFIRM_CALLBACK = "gameform:confirm"
 GAME_FORM_CANCEL_CALLBACK = "gameform:cancel"
 GAME_FORM_BACK_PREFIX = "gameform:back:"
 RULES_EDIT_PREFIX = "cipagames:rules_edit:"
+GAME_EDIT_PREFIX = "cipagames:edit:"
 
 
 GAME_FIELDS = [
@@ -267,36 +268,22 @@ def _game_back_markup(source_chat_id):
     return InlineKeyboardMarkup([[_game_back_button(source_chat_id)]])
 
 
-def _game_detail_markup(game, source_chat_id, game_id, bot_username=None, user_id=None):
+def _game_detail_markup(game, source_chat_id, game_id, can_manage=False):
     buttons = [[_game_back_button(source_chat_id)]]
-    if bot_username is not None:
-        buttons.insert(
-            0,
-            [
-                InlineKeyboardButton(
-                    "✏️ Редагувати правила",
-                    url=(
-                        f"https://t.me/{bot_username}"
-                        f"?start=gameeditrules_"
-                        f"{source_chat_id}_{game_id}_"
-                        f"{user_id}"
-                    ),
-                )
-            ],
-        )
-        if game["status"] == "active":
-            buttons.insert(
-                1,
-                [
-                    InlineKeyboardButton(
-                        "🏁 Завершити гру",
-                        callback_data=(
-                            f"{CIPAGAMES_FINISH_PREFIX}"
-                            f"{source_chat_id}:{game_id}"
-                        ),
-                    )
-                ],
+    if can_manage:
+        buttons.insert(0, [
+            InlineKeyboardButton(
+                "✏️ Редагувати",
+                callback_data=f"{GAME_EDIT_PREFIX}menu:{source_chat_id}:{game_id}",
             )
+        ])
+        if game["status"] == "active":
+            buttons.insert(1, [
+                InlineKeyboardButton(
+                    "🏁 Завершити гру",
+                    callback_data=f"{CIPAGAMES_FINISH_PREFIX}{source_chat_id}:{game_id}",
+                )
+            ])
     return InlineKeyboardMarkup(buttons)
 
 

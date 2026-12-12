@@ -11,7 +11,7 @@ from telegram.ext import (
 )
 
 from core.logging_config import configure_logging
-from core.private_state import INFO_SECTION, RULES_EDIT, get_state
+from core.private_state import INFO_SECTION, RULES_EDIT, DATES_EDIT, get_state
 
 from config import (
     TELEGRAM_BOT_TOKEN,
@@ -72,7 +72,7 @@ async def error_handler(
 
 
 async def private_text_router(update, context):
-    if get_state(context, RULES_EDIT):
+    if get_state(context, RULES_EDIT) or get_state(context, DATES_EDIT):
         await game_private_message(update, context)
         return
 
