@@ -89,9 +89,17 @@ def _changes_text(state):
 
 
 def _announcement(game, state):
+    lines = []
+    for field in FIELDS:
+        previous = state["previous"][field]
+        new = state["values"][field]
+        date_text = _date_label(new)
+        if parse_game_date(previous) != parse_game_date(new):
+            date_text = f"{_date_label(previous)} → {date_text}"
+        lines.append(f"Дата {LABELS[field]}: {date_text}.")
     return (
         f"Увага, ціпи! В нас зміни\n\nГра «{game['name']}»\n"
-        + _changes_text(state)
+        + "\n".join(lines)
     )
 
 
