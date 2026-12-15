@@ -13,10 +13,11 @@ from core.telegram_helpers import is_chat_admin
 from games.permissions import _can_manage_game, _get_group_member
 from core.telegram_delivery import send_text_to_chat
 from games.rules import _game_rules_edit_callback
+from games.date_edit import game_edit_callback
 from games.views import (
     CIPAGAMES_MENU_PREFIX, CIPAGAMES_GAME_PREFIX, CIPAGAMES_LIMIT_PREFIX,
     CIPAGAMES_FINISH_PREFIX, CIPAGAMES_ADMIN_LIST_PREFIX, CIPAGAMES_ADMIN_MENU_PREFIX,
-    RULES_EDIT_PREFIX, _cipagames_markup, _cipagames_menu_text,
+    RULES_EDIT_PREFIX, GAME_EDIT_PREFIX, _cipagames_markup, _cipagames_menu_text,
     _game_details_text,
     _game_back_markup, _game_detail_markup,
     _game_limit_text, _game_finished_text,
@@ -138,17 +139,10 @@ async def _private_game_details(context, source_chat_id, game_id, user):
             _game_back_markup(source_chat_id),
         )
 
-    bot_username = None
-    if await _can_manage_game(game, user, source_chat_id, context):
-        bot_info = await context.bot.get_me()
-        bot_username = bot_info.username
-
+    can_manage = await _can_manage_game(game, user, source_chat_id, context)
     return (
         _game_details_text(game, game["rules"]),
-        _game_detail_markup(
-            game, source_chat_id, game_id, bot_username,
-            user.id if bot_username is not None else None,
-        ),
+        _game_detail_markup(game, source_chat_id, game_id, can_manage),
     )
 
 
@@ -187,6 +181,10 @@ async def cipagames_callback(update, context):
         return
 
     data = query.data or ""
+    if data.startswith(GAME_EDIT_PREFIX):
+        await game_edit_callback(update, context)
+        return
+
     if data.startswith(RULES_EDIT_PREFIX):
         await _game_rules_edit_callback(update, context)
         return

@@ -107,7 +107,7 @@ def _refresh_game_statuses_in_db(db, chat_id=None, now=None):
                 UPDATE games
                 SET status = ?
                 WHERE id = ?
-                  AND status != 'completed'
+                  AND status IN ('active', 'pending')
                 """,
                 (new_status, row["id"]),
             )
@@ -334,11 +334,100 @@ def mark_game_completed(chat_id, game_id):
             SET status = 'completed'
             WHERE chat_id = ?
               AND id = ?
-              AND status != 'completed'
+              AND status = 'active'
             """,
             (chat_id, game_id),
         )
         return cursor.rowcount > 0
+
+
+def update_game_dates(chat_id, game_id, start_at, finish_at, previous_start, previous_finish):
+    """Validate and update dates atomically; return False for stale/closed games.
+
+    Use the existing start-day occupancy policy, excluding the edited game.
+    A moved start date resets the scheduled reminder claim.
+    """
+    now = datetime.now(KYIV_TZ)
+    today = now.date()
+    start = parse_game_date(start_at)
+    finish = parse_game_date(finish_at)
+    if not start or not finish or finish < start or finish < today:
+        raise ValueError("Invalid game dates")
+
+    with get_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _refresh_game_statuses_in_db(db, chat_id=chat_id, now=now)
+        game = db.execute(
+            """SELECT start_at, finish_at, status FROM games
+               WHERE chat_id = ? AND id = ?""",
+            (chat_id, game_id),
+        ).fetchone()
+        if (
+            not game or game["status"] not in ("active", "pending")
+            or game["start_at"] != previous_start or game["finish_at"] != previous_finish
+        ):
+            return False
+
+        check_date = max(start, today)
+        rows = db.execute(
+            """SELECT start_at, finish_at, status FROM games
+               WHERE chat_id = ? AND id != ? AND status IN ('active', 'pending')""",
+            (chat_id, game_id),
+        ).fetchall()
+        count = _count_games_at_start(rows, check_date, today)
+        if count >= MAX_ACTIVE_GAMES:
+            raise ActiveGameLimitReached(count, check_date)
+
+        # Preserve legacy strings for dates whose calendar day did not change.
+        # Compare parsed dates so normalizing a date alone never re-arms a reminder.
+        start_changed = start != parse_game_date(previous_start)
+        finish_changed = finish != parse_game_date(previous_finish)
+        if not start_changed and not finish_changed:
+            return False
+        cursor = db.execute(
+            """UPDATE games
+               SET start_at = ?, finish_at = ?, status = ?,
+                   start_reminder_claimed_at =
+                       CASE WHEN ? THEN NULL ELSE start_reminder_claimed_at END
+               WHERE chat_id = ? AND id = ? AND status IN ('active', 'pending')""",
+            (
+                start.strftime("%d.%m.%Y") if start_changed else previous_start,
+                finish.strftime("%d.%m.%Y") if finish_changed else previous_finish,
+                _status_from_start(start, today), int(start_changed), chat_id, game_id,
+            ),
+        )
+        return cursor.rowcount == 1
+
+
+def cancel_pending_game(chat_id, game_id, previous_start, previous_finish):
+    """Retain history but release a pending game's slot, never cancel an active game."""
+    with get_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _refresh_game_statuses_in_db(db, chat_id=chat_id)
+        cursor = db.execute(
+            """UPDATE games SET status = 'cancelled'
+               WHERE chat_id = ? AND id = ? AND status = 'pending'
+                 AND start_at = ? AND finish_at = ?""",
+            (chat_id, game_id, previous_start, previous_finish),
+        )
+        return cursor.rowcount == 1
+
+
+def update_game_name(chat_id, game_id, name, previous_name):
+    """Rename an unfinished game only if its previous name still matches."""
+    with get_db() as db:
+        cursor = db.execute(
+            """
+            UPDATE games
+            SET name = ?
+            WHERE chat_id = ?
+              AND id = ?
+              AND status IN ('active', 'pending')
+              AND name = ?
+            """,
+            (name, chat_id, game_id, previous_name),
+        )
+        return cursor.rowcount == 1
 
 
 def update_game_rules(chat_id, game_id, rules, previous_rules):
