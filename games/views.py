@@ -17,6 +17,7 @@ CIPAGAMES_ADMIN_MENU_PREFIX = "cipagames:admin_menu:"
 GAME_FORM_CONFIRM_CALLBACK = "gameform:confirm"
 GAME_FORM_CANCEL_CALLBACK = "gameform:cancel"
 GAME_FORM_BACK_PREFIX = "gameform:back:"
+GAME_FORM_RECOVER_PREFIX = "gameform:recover:"
 RULES_EDIT_PREFIX = "cipagames:rules_edit:"
 GAME_EDIT_PREFIX = "cipagames:edit:"
 
@@ -206,6 +207,25 @@ def _rules_edit_markup(token, confirm=False):
         callback_data=f"{RULES_EDIT_PREFIX}cancel:{token}",
     ))
     return InlineKeyboardMarkup([buttons])
+
+
+def _game_form_recovery_markup(token, *, can_confirm=True, editing=False):
+    def button(label, action):
+        return InlineKeyboardButton(
+            label, callback_data=f"{GAME_FORM_RECOVER_PREFIX}{action}:{token}",
+        )
+
+    if editing:
+        rows = [[button("⬅️ Назад до дат", "back")]]
+    else:
+        rows = [
+            [button("🟢 Змінити дату старту", "start")],
+            [button("🏁 Змінити дату фінішу", "finish")],
+        ]
+        if can_confirm:
+            rows.append([button("✅ Додати", "confirm")])
+    rows.append([button("❌ Відмінити", "cancel")])
+    return InlineKeyboardMarkup(rows)
 
 
 def _game_creation_preview(data):

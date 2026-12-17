@@ -1,7 +1,9 @@
 """Private form for creating a game."""
 
 import logging
+import secrets
 from datetime import datetime
+from telegram.constants import ChatType
 from telegram.error import BadRequest, Forbidden, TelegramError
 from config import MAX_ACTIVE_GAMES, KYIV_TZ
 from database.game_db import add_game_with_limit, ActiveGameLimitReached
@@ -10,9 +12,11 @@ from core.private_state import (
     start_game_form, stage_game_form, has_other_flow,
 )
 from core.telegram_delivery import send_text_to_chat
+from games.permissions import _get_group_member
 from games.views import (
     GAME_FIELDS, GAME_FORM_CONFIRM_CALLBACK, GAME_FORM_CANCEL_CALLBACK,
-    GAME_FORM_BACK_PREFIX, _game_form_back_markup, _game_form_confirm_markup,
+    GAME_FORM_BACK_PREFIX, GAME_FORM_RECOVER_PREFIX,
+    _game_form_back_markup, _game_form_confirm_markup, _game_form_recovery_markup,
     _game_creation_preview, _game_creation_announcement, _game_creation_intro,
 )
 logger = logging.getLogger(__name__)
@@ -89,7 +93,74 @@ async def start_game_creation(message, user, context, payload):
     )
 
 
+def _date_error(data):
+    try:
+        start = parse_game_start_date(data["start_at"])
+        finish = parse_game_start_date(data["finish_at"])
+    except (ValueError, TypeError, KeyError):
+        return "🐔 Перевір формат дат гри: ДД.ММ.РРРР."
+    if finish < start:
+        return "🐔 Фініш не може бути раніше старту гри. Зміни одну з дат."
+    if finish < datetime.now(KYIV_TZ).date():
+        return "🐔 Фініш гри не може бути в минулому. Зміни дату фінішу."
+    return None
+
+
+def _recovery_text(pending, notice=None, *, preview=False):
+    data = pending["data"]
+    error = _date_error(data)
+    text = (
+        _game_creation_preview(data) if preview else
+        f"Старт: {data['start_at']}\nФініш: {data['finish_at']}"
+    )
+    if notice:
+        text = notice + "\n\n" + text
+    if error and error != notice:
+        text += "\n\n" + error
+    return text, _game_form_recovery_markup(
+        pending["recovery"]["token"], can_confirm=not error,
+    )
+
+
+def _reset_recovery(pending):
+    # A fresh token invalidates every previous recovery screen.
+    pending["recovery"] = {"token": secrets.token_hex(8), "field": None}
+
+
+async def _show_recovery(message, context, pending, *, notice=None, preview=False):
+    _reset_recovery(pending)
+    text, markup = _recovery_text(pending, notice, preview=preview)
+    await send_text_to_chat(context.bot, message.chat_id, text, reply_markup=markup)
+
+
+async def _handle_recovery_message(message, context, pending):
+    recovery = pending["recovery"]
+    field = recovery["field"]
+    if field not in ("start_at", "finish_at"):
+        await message.reply_text("🐔 Обери дату для редагування або підтвердь додавання гри.")
+        return
+    try:
+        value = parse_game_start_date((message.text or "").strip()).strftime("%d.%m.%Y")
+    except ValueError:
+        await message.reply_text("🐔 Використай формат ДД.ММ.РРРР, наприклад 25.12.2026.")
+        return
+
+    if field == "finish_at" and parse_game_start_date(value) < datetime.now(KYIV_TZ).date():
+        await message.reply_text("🐔 Фініш гри не може бути в минулому. Спробуй ще раз.")
+        return
+
+    # Keep all other fields, even if the two dates temporarily conflict.
+    # Confirmation stays unavailable until both dates form a valid range.
+    pending["data"][field] = value
+    await _show_recovery(message, context, pending, preview=True)
+
+
 async def handle_game_creation_message(message, context):
+    pending = get_state(context, GAME_PENDING)
+    if pending and pending.get("recovery"):
+        await _handle_recovery_message(message, context, pending)
+        return
+
     form = get_state(context, GAME_FORM)
     if not form:
         return
@@ -187,9 +258,54 @@ async def game_form_callback(update, context):
     if not query:
         return
 
-    await query.answer()
+    if not query.message or query.message.chat.type != ChatType.PRIVATE:
+        await query.answer("🐔 Додавання гри доступне в приваті.", show_alert=True)
+        return
 
     data = query.data or ""
+    pending = get_state(context, GAME_PENDING)
+    recovery = pending.get("recovery") if pending else None
+    if data.startswith(GAME_FORM_RECOVER_PREFIX) or recovery:
+        if not recovery or not data.startswith(GAME_FORM_RECOVER_PREFIX):
+            await query.answer("🐔 Ця кнопка вже неактивна.", show_alert=True)
+            return
+        try:
+            action, token = data.removeprefix(GAME_FORM_RECOVER_PREFIX).split(":", 1)
+        except ValueError:
+            await query.answer()
+            return
+        if token != recovery["token"]:
+            await query.answer("🐔 Ця кнопка вже неактивна.", show_alert=True)
+            return
+        editing = recovery["field"] is not None
+        allowed = ("back", "cancel") if editing else ("start", "finish", "confirm", "cancel")
+        if action not in allowed:
+            await query.answer("🐔 Ця кнопка вже неактивна.", show_alert=True)
+            return
+        await query.answer()
+        if action == "cancel":
+            pop_state(context, GAME_PENDING)
+            await query.edit_message_text("❌ Додавання гри відмінено.")
+            return
+        if action == "back":
+            await _show_recovery(query.message, context, pending, preview=True)
+            return
+        if action in ("start", "finish"):
+            field = "start_at" if action == "start" else "finish_at"
+            label = "старту" if action == "start" else "фінішу"
+            next_token = secrets.token_hex(8)
+            await query.message.reply_text(
+                f"📅 Поточна дата {label}: {pending['data'][field]}.\n"
+                f"Вкажи нову дату {label} у форматі ДД.ММ.РРРР.",
+                reply_markup=_game_form_recovery_markup(next_token, editing=True),
+            )
+            pending["recovery"] = {"token": next_token, "field": field}
+            return
+        # Only a current recovery preview can reach confirmation.
+        await _confirm_game_creation(query, update.effective_user, context, pending)
+        return
+
+    await query.answer()
 
     if data == GAME_FORM_CANCEL_CALLBACK and get_state(context, GAME_FORM):
         pop_state(context, GAME_FORM)
@@ -266,8 +382,23 @@ async def game_form_callback(update, context):
     if query.data != GAME_FORM_CONFIRM_CALLBACK:
         return
 
+    await _confirm_game_creation(query, update.effective_user, context, pending)
+
+
+async def _confirm_game_creation(query, user, context, pending):
     data = pending["data"]
     chat_id = pending["chat_id"]
+
+    if not user or user.id != data["author_user_id"] or not await _get_group_member(chat_id, user, context):
+        await query.message.reply_text(
+            "🐔 Не вдалося підтвердити, що ти є в цьому чаті. Форма збережена."
+        )
+        return
+
+    error = _date_error(data)
+    if error:
+        await _show_recovery(query.message, context, pending, notice=error)
+        return
 
     try:
         game_id, status = add_game_with_limit(
@@ -282,13 +413,16 @@ async def game_form_callback(update, context):
             hashtag=data["hashtag"],
         )
     except ActiveGameLimitReached as exc:
-        pop_state(context, GAME_PENDING)
-        await query.edit_message_text(
+        _reset_recovery(pending)
+        text, markup = _recovery_text(
+            pending,
             "🐔 Усі щаблі насісту зайняті :(\n\n"
             f"На {exc.check_date:%d.%m.%Y} вже заплановано "
             f"{exc.active_count}/{MAX_ACTIVE_GAMES} активних ігор. "
-            "Обери іншу дату старту. Цю гру не додано."
+            "Зміни дату старту або фінішу, щоб уникнути перевищення ліміту. Цю гру не додано. "
+            "Усі заповнені дані збережено.",
         )
+        await query.edit_message_text(text, reply_markup=markup)
         return
     except Exception:
         logger.exception(
