@@ -128,39 +128,49 @@ def refresh_game_statuses(chat_id=None):
         db.commit()
 
 
-def _count_games_at_start(rows, check_date, today):
-    """Forecast occupancy on a Kyiv calendar day.
+def _check_game_period_limit(rows, start, finish, today):
+    """Reject the first day on which adding one game exceeds capacity.
 
-    End dates are inclusive. Games already overdue but still active,
-    or active games without a valid end date, retain their slot.
-    Completed games never occupy a slot.
+    Check today and later only; historic occupancy cannot be changed.
+    Start and finish are inclusive. Completed and cancelled are terminal.
+    Every other status reserves its scheduled interval. An overdue
+    unfinished game or one with an unknown/invalid finish retains a slot
+    indefinitely. An unknown start is conservatively treated as already
+    started. The sweep uses calendar-day boundaries, not a daily loop.
     """
-    count = 0
+    first = max(start, today)
+    if finish < first:
+        raise ValueError("Invalid game dates")
+
+    first_day, last_day = first.toordinal(), finish.toordinal()
+    events = {}
     for game in rows:
-        if game["status"] not in ("active", "pending"):
+        if game["status"] in ("completed", "cancelled"):
             continue
 
-        start = parse_game_date(game["start_at"])
-        finish = parse_game_date(game["finish_at"])
+        existing_start = parse_game_date(game["start_at"])
+        existing_finish = parse_game_date(game["finish_at"])
+        lower = max(first_day, existing_start.toordinal()) if existing_start else first_day
 
-        # Unknown start dates on pending legacy rows cannot be forecast.
-        if start is None and game["status"] == "pending":
-            continue
-        if start is not None and start > check_date:
-            continue
-
-        # A game already overdue today has no reliable future release date.
-        # An unfinished game with today's or a future planned finish is
-        # projected to release its slot on the day after that finish.
-        if (
-            finish is not None
-            and finish < check_date
-            and not (game["status"] == "active" and finish < today)
-        ):
+        indefinite = (
+            existing_finish is None
+            or (existing_start is not None and existing_finish < existing_start)
+            or existing_finish < today
+        )
+        upper = last_day if indefinite else min(last_day, existing_finish.toordinal())
+        if lower > upper:
             continue
 
-        count += 1
-    return count
+        events[lower] = events.get(lower, 0) + 1
+        events[upper + 1] = events.get(upper + 1, 0) - 1
+
+    active_count = 0
+    for day in sorted(events):
+        if day > last_day:
+            break
+        active_count += events[day]
+        if active_count >= MAX_ACTIVE_GAMES:
+            raise ActiveGameLimitReached(active_count, datetime.fromordinal(day).date())
 
 
 def add_game_with_limit(
@@ -174,19 +184,15 @@ def add_game_with_limit(
     prizes,
     hashtag,
 ):
-    """Create a game if a slot is projected to be free at its start.
-
-    Future pending games reserve a slot on their scheduled start date.
-    For a game starting today or in the past, check today's occupancy.
-    """
+    """Create a game only if capacity is available throughout its period."""
     created_at = datetime.now(timezone.utc).isoformat()
     now = datetime.now(KYIV_TZ)
     parsed_start = parse_game_date(start_at)
-    if not parsed_start:
-        raise ValueError("Invalid start_at date")
+    parsed_finish = parse_game_date(finish_at)
     today = now.date()
+    if not parsed_start or not parsed_finish or parsed_finish < max(parsed_start, today):
+        raise ValueError("Invalid game dates")
     status = _status_from_start(parsed_start, today)
-    check_date = max(parsed_start, today)
 
     with get_db() as db:
         # Serialize the refresh/count/insert sequence to avoid two
@@ -203,16 +209,12 @@ def add_game_with_limit(
             SELECT start_at, finish_at, status
             FROM games
             WHERE chat_id = ?
-              AND status IN ('active', 'pending')
+              AND status NOT IN ('completed', 'cancelled')
             """,
             (chat_id,),
         ).fetchall()
 
-        active_count = _count_games_at_start(rows, check_date, today)
-
-        if active_count >= MAX_ACTIVE_GAMES:
-            db.rollback()
-            raise ActiveGameLimitReached(active_count, check_date)
+        _check_game_period_limit(rows, parsed_start, parsed_finish, today)
 
         cursor = db.execute(
             """
@@ -344,7 +346,7 @@ def mark_game_completed(chat_id, game_id):
 def update_game_dates(chat_id, game_id, start_at, finish_at, previous_start, previous_finish):
     """Validate and update dates atomically; return False for stale/closed games.
 
-    Use the existing start-day occupancy policy, excluding the edited game.
+    Check capacity throughout the new period, excluding the edited game.
     A moved start date resets the scheduled reminder claim.
     """
     now = datetime.now(KYIV_TZ)
@@ -368,15 +370,12 @@ def update_game_dates(chat_id, game_id, start_at, finish_at, previous_start, pre
         ):
             return False
 
-        check_date = max(start, today)
         rows = db.execute(
             """SELECT start_at, finish_at, status FROM games
-               WHERE chat_id = ? AND id != ? AND status IN ('active', 'pending')""",
+               WHERE chat_id = ? AND id != ? AND status NOT IN ('completed', 'cancelled')""",
             (chat_id, game_id),
         ).fetchall()
-        count = _count_games_at_start(rows, check_date, today)
-        if count >= MAX_ACTIVE_GAMES:
-            raise ActiveGameLimitReached(count, check_date)
+        _check_game_period_limit(rows, start, finish, today)
 
         # Preserve legacy strings for dates whose calendar day did not change.
         # Compare parsed dates so normalizing a date alone never re-arms a reminder.
