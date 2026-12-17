@@ -419,7 +419,7 @@ async def _confirm_game_creation(query, user, context, pending):
             "🐔 Усі щаблі насісту зайняті :(\n\n"
             f"На {exc.check_date:%d.%m.%Y} вже заплановано "
             f"{exc.active_count}/{MAX_ACTIVE_GAMES} активних ігор. "
-            "Обери іншу дату старту. Цю гру не додано. "
+            "Зміни дату старту або фінішу, щоб уникнути перевищення ліміту. Цю гру не додано. "
             "Усі заповнені дані збережено.",
         )
         await query.edit_message_text(text, reply_markup=markup)
